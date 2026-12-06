@@ -11,7 +11,6 @@ written to CSV.
 from __future__ import annotations
 
 import hashlib
-import os
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -32,43 +31,99 @@ EXCLUDE_NEGATIVE_BALANCE = "negative_balance"
 
 
 # ---------------------------------------------------------------------------
-# Helper: build pincode -> district lookup from geography master
+# Shared pseudonymisation and district-code normalization
 # ---------------------------------------------------------------------------
+def _pseudonymise_account(account_number: str | None) -> str:
+    """Return a deterministic SHA-256 pseudonym after trimming whitespace."""
+    normalised = "" if account_number is None else str(account_number).strip()
+    if not normalised:
+        return ""
+    return hashlib.sha256(normalised.encode("utf-8")).hexdigest()[:16]
+
+
+def _is_pseudonymised_account_ref(account_ref: str) -> bool:
+    """Check that an account reference has the canonical 16-character hash form."""
+    return len(account_ref) == 16 and all(
+        character in "0123456789abcdef" for character in account_ref
+    )
+
+
+def _normalize_district_code(value) -> int | None:
+    """Normalize a district code, accepting integral decimals but rejecting fractions."""
+    if value is None or pd.isna(value):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    numeric = pd.to_numeric(pd.Series([text]), errors="coerce").iloc[0]
+    if pd.isna(numeric) or not float(numeric).is_integer():
+        return None
+    return int(numeric)
+
+
+# ---------------------------------------------------------------------------
+# Geography lookup helpers
+# ---------------------------------------------------------------------------
+def build_normalized_pincode_lookup(geography: pd.DataFrame) -> dict:
+    """Build one normalized lookup entry per pincode for reuse during R1."""
+    grouped = {}
+    for _, row in geography.iterrows():
+        pincode_value = row.get("pincode")
+        if pincode_value is None or pd.isna(pincode_value):
+            continue
+        pincode = str(pincode_value).strip()
+        if not pincode:
+            continue
+
+        details = grouped.setdefault(
+            pincode,
+            {"statuses": set(), "district_codes": set(), "invalid_district_code": False},
+        )
+        status_value = row.get("mapping_status")
+        if status_value is not None and not pd.isna(status_value):
+            status = str(status_value).strip().lower()
+            if status:
+                details["statuses"].add(status)
+
+        if "district_code" in geography.columns:
+            code = _normalize_district_code(row.get("district_code"))
+            if code is not None:
+                details["district_codes"].add(code)
+            else:
+                details["invalid_district_code"] = True
+
+    lookup = {}
+    for pincode in sorted(grouped):
+        details = grouped[pincode]
+        statuses = details["statuses"]
+        codes = details["district_codes"]
+        if not statuses:
+            status = ""
+        elif len(statuses) > 1:
+            status = "conflicting_mapping_status"
+        else:
+            status = next(iter(statuses))
+
+        lookup[pincode] = {
+            "mapping_status": status,
+            "district_codes": codes,
+            "district_code": next(iter(codes)) if len(codes) == 1 else None,
+            "invalid_district_code": details["invalid_district_code"],
+        }
+    return lookup
+
 
 def build_pincode_district_lookup(geography: pd.DataFrame) -> dict:
-    """Map each pincode to its district code.
-
-    Only pincodes with ``mapping_status == \"mapped`` and a valid,
-    non-conflicting ``district_code`` are included.  All other pincodes
-    are omitted from the lookup (the dict simply won't contain them).
-    """
+    """Map each valid pincode to one normalized integer district code."""
     lookup = {}
-    # Group by pincode and check for conflicts
-    for pincode, group in geography.groupby("pincode"):
-        # Get the mapping_status for this pincode
-        mapping_status = str(group["mapping_status"].iloc[0]).strip()
-
-        # Only pincodes with mapping_status == "mapped" may have a district code
-        if mapping_status != "mapped":
-            continue  # skip non-mapped pincodes entirely
-
-        # Check for conflicting district mappings
-        district_codes = group["district_code"].unique()
-        # Filter out NaN
-        district_codes = [c for c in district_codes if pd.notna(c)]
-        if len(district_codes) == 0:
-            # Mapped but no district_code – skip
-            continue
-        if len(district_codes) > 1:
-            # Conflicting mapping – skip this pincode
-            continue
-
-        # Valid single district code
-        try:
-            lookup[pincode] = int(district_codes[0])
-        except (ValueError, TypeError):
-            continue  # skip pincodes with invalid district_code
-
+    for pincode, details in build_normalized_pincode_lookup(geography).items():
+        if (
+            details["mapping_status"] == "mapped"
+            and details["district_code"] is not None
+            and len(details["district_codes"]) == 1
+            and not details["invalid_district_code"]
+        ):
+            lookup[pincode] = details["district_code"]
     return lookup
 
 
@@ -82,12 +137,12 @@ def build_district_name_lookup(geography: pd.DataFrame) -> dict:
     lookup = {}
     for _, row in geography.iterrows():
         code = row.get("district_code")
-        if pd.isna(code):
+        code_int = _normalize_district_code(code)
+        if code_int is None:
             continue
         name = row.get("canonical_district_name")
         if not name:
             continue
-        code_int = int(code) if not isinstance(code, int) else code
         if code_int not in lookup:
             lookup[code_int] = str(name)
     return lookup
@@ -99,34 +154,80 @@ def build_district_name_lookup(geography: pd.DataFrame) -> dict:
 
 def classify_exclusion(pincode: str, geography: pd.DataFrame) -> str | None:
     """Return the exclusion reason for a pincode, or ``None`` if mapped."""
-
-    # Look up the row(s) for this pincode
-    matches = geography[geography["pincode"] == pincode]
-
-    if matches.empty:
-        # Pincode not in geography master at all
+    lookup = build_normalized_pincode_lookup(geography)
+    details = lookup.get(str(pincode).strip())
+    if details is None:
         return EXCLUDE_OUTSIDE_PROJECT_SCOPE
 
-    row = matches.iloc[0]
-    mapping_status = str(row.get("mapping_status", "")).strip()
-
-    if mapping_status == "outside_project_scope":
-        return EXCLUDE_OUTSIDE_PROJECT_SCOPE
-    if mapping_status == "ambiguous_district":
+    status = details["mapping_status"]
+    if status == "conflicting_mapping_status":
         return EXCLUDE_AMBIGUOUS_DISTRICT
-    if mapping_status == "ambiguous_state":
+    if status == "outside_project_scope":
+        return EXCLUDE_OUTSIDE_PROJECT_SCOPE
+    if status == "ambiguous_district":
+        return EXCLUDE_AMBIGUOUS_DISTRICT
+    if status == "ambiguous_state":
         return EXCLUDE_AMBIGUOUS_STATE
-    if mapping_status == "mapped":
-        # Even when mapping_status is "mapped", check that district_code exists
-        district_codes = geography[geography["pincode"] == pincode][
-            "district_code"
-        ].unique()
-        district_codes = [c for c in district_codes if pd.notna(c)]
-        if len(district_codes) == 0 or len(district_codes) > 1:
+    if status == "mapped":
+        codes = details["district_codes"]
+        if len(codes) == 0 or len(codes) > 1 or details["invalid_district_code"]:
             return EXCLUDE_AMBIGUOUS_DISTRICT
-        return None  # valid mapping
+        return None
+    return EXCLUDE_OUTSIDE_PROJECT_SCOPE
 
-    # Unknown mapping_status treat as outside project scope
+
+def _classify_account_exclusion(
+    row: pd.Series,
+    geography_lookup: dict,
+) -> str | None:
+    """Apply the documented R1 priority in one shared function.
+
+    Priority:
+    1. negative balance
+    2. missing or non-numeric balance
+    3. missing branch ID
+    4. missing agri sector
+    5. geography mapping
+    """
+    balance_text = str(row.get("balance outstanding", "")).strip()
+    if balance_text:
+        try:
+            balance = int(balance_text)
+        except (TypeError, ValueError):
+            balance = None
+        if balance is not None and balance < 0:
+            return EXCLUDE_NEGATIVE_BALANCE
+    if not balance_text:
+        return EXCLUDE_MISSING_BALANCE
+    try:
+        int(balance_text)
+    except (TypeError, ValueError):
+        return EXCLUDE_MISSING_BALANCE
+
+    if not str(row.get("branch ID", "")).strip():
+        return EXCLUDE_MISSING_BRANCH
+    if not str(row.get("agri sector", "")).strip():
+        return EXCLUDE_MISSING_SECTOR
+
+    pincode = str(row.get("pincode", "")).strip()
+    details = geography_lookup.get(pincode)
+    if details is None:
+        return EXCLUDE_OUTSIDE_PROJECT_SCOPE
+
+    status = details["mapping_status"]
+    if status == "conflicting_mapping_status":
+        return EXCLUDE_AMBIGUOUS_DISTRICT
+    if status == "outside_project_scope":
+        return EXCLUDE_OUTSIDE_PROJECT_SCOPE
+    if status == "ambiguous_district":
+        return EXCLUDE_AMBIGUOUS_DISTRICT
+    if status == "ambiguous_state":
+        return EXCLUDE_AMBIGUOUS_STATE
+    if status == "mapped":
+        codes = details["district_codes"]
+        if len(codes) == 0 or len(codes) > 1 or details["invalid_district_code"]:
+            return EXCLUDE_AMBIGUOUS_DISTRICT
+        return None
     return EXCLUDE_OUTSIDE_PROJECT_SCOPE
 
 
@@ -171,6 +272,7 @@ def aggregate_exposure(
     # ------------------------------------------------------------------
     # Build lookup tables from geography master
     # ------------------------------------------------------------------
+    geography_lookup = build_normalized_pincode_lookup(geography)
     pincode_district = build_pincode_district_lookup(geography)
     district_name_lookup = build_district_name_lookup(geography)
 
@@ -179,6 +281,11 @@ def aggregate_exposure(
     # ------------------------------------------------------------------
     exclusion_reasons = []
     valid_rows_list = []
+    source_balance_total = 0
+    excluded_exposure_by_reason = {}
+    parseable_balance_rows = 0
+    missing_balance_rows = 0
+    invalid_balance_rows = 0
 
     for _, row in portfolio.iterrows():
         pincode = str(row.get("pincode", "")).strip()
@@ -187,39 +294,28 @@ def aggregate_exposure(
         agri_sector = str(row.get("agri sector", "")).strip()
         account_number = str(row.get("account number", "")).strip()
 
-        # 1) Pincode mapping check via geography master
-        district_code = pincode_district.get(pincode)
-        if district_code is None:
-            # Either pincode not in geography, or mapping_status not mapped,
-            # or conflicting/district_code missing
-            reason = EXCLUDE_OUTSIDE_PROJECT_SCOPE
-            # More precisely, determine the actual reason for the exclusion report
-            reason = classify_exclusion(pincode, geography)
+        balance = None
+        if balance_str:
+            try:
+                balance = int(balance_str)
+                parseable_balance_rows += 1
+            except (TypeError, ValueError):
+                balance = None
+                invalid_balance_rows += 1
+        else:
+            missing_balance_rows += 1
+        if balance is not None:
+            source_balance_total += balance
+
+        reason = _classify_account_exclusion(row, geography_lookup)
+        if reason is not None:
             exclusion_reasons.append(reason)
+            excluded_exposure_by_reason[reason] = (
+                excluded_exposure_by_reason.get(reason, 0) + (balance if balance is not None else 0)
+            )
             continue
 
-        # 2) Missing balance (empty or non-positive) → missing_balance / negative_balance
-        if not balance_str:
-            exclusion_reasons.append(EXCLUDE_MISSING_BALANCE)
-            continue
-        try:
-            balance = int(balance_str)
-        except ValueError:
-            exclusion_reasons.append(EXCLUDE_MISSING_BALANCE)
-            continue
-        if balance < 0:  # explicitly exclude negative only; zero is valid
-            exclusion_reasons.append(EXCLUDE_NEGATIVE_BALANCE)
-            continue
-
-        # 3) Missing branch ID
-        if not branch_id:
-            exclusion_reasons.append(EXCLUDE_MISSING_BRANCH)
-            continue
-
-        # 4) Missing agri sector
-        if not agri_sector:
-            exclusion_reasons.append(EXCLUDE_MISSING_SECTOR)
-            continue
+        district_code = pincode_district[pincode]
 
         # 5) Pseudonymise account_ref
         account_ref = _pseudonymise_account(account_number)
@@ -288,22 +384,79 @@ def aggregate_exposure(
     # ------------------------------------------------------------------
     # Output 3: exposure_reconciliation_v1.csv
     # ------------------------------------------------------------------
-    # Compute totals from valid rows only (exclusions already filtered above)
+    # Independent source and aggregation totals
     valid_balance_total = sum(r["exposure_balance_outstanding"] for r in valid_rows_list)
     aggregated_total = int(aggregated["exposure_balance_outstanding"].sum()) if not aggregated.empty else 0
-    discrepancy = abs(valid_balance_total - aggregated_total)
+    excluded_exposure_total = sum(excluded_exposure_by_reason.values())
+    discrepancy = abs(source_balance_total - (aggregated_total + excluded_exposure_total))
 
     recon_rows = []
-    # Summary row
     recon_rows.append(
         {
             "metric": "aggregated_exposure_total",
             "value": aggregated_total,
             "status": "pass" if discrepancy == 0 else "fail",
-            "detail": f"Portfolio total: {valid_balance_total}; Aggregated total: {aggregated_total}",
+            "detail": f"Source total: {source_balance_total}; Valid source exposure: {valid_balance_total}; Aggregated: {aggregated_total}",
         }
     )
-    # Per-exclusion reason breakdown
+    recon_rows.append(
+        {
+            "metric": "source_portfolio_total_balance_outstanding",
+            "value": source_balance_total,
+            "status": "pass" if discrepancy == 0 else "fail",
+            "detail": "Original source sum of all parseable balances, including excluded negative balances",
+        }
+    )
+    recon_rows.append(
+        {
+            "metric": "valid_source_exposure",
+            "value": valid_balance_total,
+            "status": "pass" if valid_balance_total == aggregated_total else "fail",
+            "detail": "Source balance sum for accounts that pass every validation rule",
+        }
+    )
+    recon_rows.append(
+        {
+            "metric": "parseable_balance_rows",
+            "value": parseable_balance_rows,
+            "status": "note",
+            "detail": "Portfolio records with integer-parseable balances",
+        }
+    )
+    recon_rows.append(
+        {
+            "metric": "missing_balance_rows",
+            "value": missing_balance_rows,
+            "status": "note",
+            "detail": "Portfolio records with blank balances; excluded without a rupee contribution",
+        }
+    )
+    recon_rows.append(
+        {
+            "metric": "invalid_balance_rows",
+            "value": invalid_balance_rows,
+            "status": "note",
+            "detail": "Portfolio records with non-numeric balances; excluded without a rupee contribution",
+        }
+    )
+    recon_rows.append(
+        {
+            "metric": "excluded_exposure_total",
+            "value": excluded_exposure_total,
+            "status": "pass" if source_balance_total == aggregated_total + excluded_exposure_total else "fail",
+            "detail": "Parseable balance amount excluded under R1 rules; missing or invalid balances contribute zero",
+        }
+    )
+    recon_rows.append(
+        {
+            "metric": "reconciliation_discrepancy",
+            "value": discrepancy,
+            "status": "pass" if discrepancy == 0 else "fail",
+            "detail": "Source total minus (aggregated exposure plus excluded exposure)",
+        }
+    )
+
+    # Per-exclusion reason count and rupee breakdown
     reason_counts = pd.Series(exclusion_reasons).value_counts().to_dict() if exclusion_reasons else {}
     for reason, count in sorted(reason_counts.items()):
         recon_rows.append(
@@ -311,16 +464,23 @@ def aggregate_exposure(
                 "metric": f"excluded_{reason}",
                 "value": count,
                 "status": "note",
-                "detail": f"{count} accounts excluded for {reason}",
+                "detail": f"{count} accounts excluded for {reason}; excluded exposure rupees: {excluded_exposure_by_reason.get(reason, 0)}",
             }
         )
-    # Portfolio total row - use sum of valid balances
+        recon_rows.append(
+            {
+                "metric": f"excluded_exposure_{reason}",
+                "value": excluded_exposure_by_reason.get(reason, 0),
+                "status": "note",
+                "detail": f"Excluded rupee amount for {reason}",
+            }
+        )
     recon_rows.append(
         {
             "metric": "portfolio_total_balance_outstanding",
-            "value": valid_balance_total,
+            "value": source_balance_total,
             "status": "note",
-            "detail": f"Source portfolio sum (excluding excluded accounts)",
+            "detail": "Original source portfolio sum of parseable balances",
         }
     )
 
@@ -330,49 +490,14 @@ def aggregate_exposure(
 # ------------------------------------------------------------------
     # Output 4: exclusion_report_v1.csv
     # ------------------------------------------------------------------
-    # Build exclusion report from the excluded rows
+    # Build exclusion report using the exact same shared classification logic
     exclusion_entries = []
     for _, row in portfolio.iterrows():
         pincode = str(row.get("pincode", "")).strip()
-        balance_str = str(row.get("balance outstanding", "")).strip()
-        branch_id = str(row.get("branch ID", "")).strip()
-        agri_sector = str(row.get("agri sector", "")).strip()
         account_number = str(row.get("account number", "")).strip()
         account_ref = _pseudonymise_account(account_number)
-
-        skipped = False
-        reason = None
-
-        # 1) Pincode mapping check (using classify_exclusion for consistency)
-        reason = classify_exclusion(pincode, geography)
-        if reason == EXCLUDE_OUTSIDE_PROJECT_SCOPE:
-            skipped = True
-        elif reason in (EXCLUDE_AMBIGUOUS_DISTRICT, EXCLUDE_AMBIGUOUS_STATE):
-            skipped = True
-        else:
-            # 2) Missing/negative balance
-            if not balance_str:
-                reason = EXCLUDE_MISSING_BALANCE
-                skipped = True
-            else:
-                try:
-                    balance = int(balance_str)
-                except ValueError:
-                    reason = EXCLUDE_MISSING_BALANCE
-                    skipped = True
-                if not skipped and balance < 0:  # zero is valid per spec
-                    reason = EXCLUDE_NEGATIVE_BALANCE
-                    skipped = True
-            # 3) Missing branch ID
-            if not skipped and not branch_id:
-                reason = EXCLUDE_MISSING_BRANCH
-                skipped = True
-            # 4) Missing agri sector
-            if not skipped and not agri_sector:
-                reason = EXCLUDE_MISSING_SECTOR
-                skipped = True
-
-        if skipped and reason:
+        reason = _classify_account_exclusion(row, geography_lookup)
+        if reason is not None:
             exclusion_entries.append(
                 {"pincode": pincode, "account_ref": account_ref, "exclusion_reason": reason}
             )
@@ -399,18 +524,14 @@ def aggregate_exposure(
         "valid_rows": valid_rows,
         "reconciliation_status": reconciliation_status,
         "discrepancy_rupees": discrepancy,
+        "source_balance_total": source_balance_total,
+        "valid_source_exposure": valid_balance_total,
+        "excluded_exposure_total": excluded_exposure_total,
+        "excluded_exposure_by_reason": dict(sorted(excluded_exposure_by_reason.items())),
+        "parseable_balance_rows": parseable_balance_rows,
+        "missing_balance_rows": missing_balance_rows,
+        "invalid_balance_rows": invalid_balance_rows,
     }
-
-
-def _pseudonymise_account(account_number: str) -> str:
-    """Deterministic SHA-256 pseudonymisation of an account number.
-
-    Returns the first 16 hex characters of the SHA-256 hash of the
-    normalised account number string.
-    """
-    normalised = account_number.strip()
-    digest = hashlib.sha256(normalised.encode("utf-8")).hexdigest()
-    return digest[:16]
 
 
 # ======================================================================
@@ -430,10 +551,18 @@ def _parse_date(date_str: str) -> date | None:
 
     Returns a datetime.date object or None if unparseable.
     """
-    if not date_str or not date_str.strip():
+    if date_str is None:
+        return None
+    text = str(date_str).strip()
+    if (
+        len(text) != 10
+        or text[4] != "-"
+        or text[7] != "-"
+        or not (text[:4] + text[5:7] + text[8:]).isdigit()
+    ):
         return None
     try:
-        return date.fromisoformat(date_str.strip())
+        return date.fromisoformat(text)
     except ValueError:
         return None
 
@@ -469,16 +598,26 @@ def _generate_insurance_sidecar(
                 "crop_insurance_available": crop_insurance,
                 "insurance_start_date": start_date,
                 "insurance_end_date": end_date,
+                "insurance_data_source": "real",
             }
         )
 
     return pd.DataFrame(rows)
 
 
+def _validate_synthetic_seed(seed) -> None:
+    """Validate a synthetic sidecar seed with a clear caller-facing error."""
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise TypeError("seed must be an integer")
+    if seed < 0 or seed > (1 << 64) - 1:
+        raise ValueError("seed must be between 0 and 18446744073709551615")
+
+
 def _generate_synthetic_insurance_sidecar(
     account_numbers: list[str],
     window: int = IRULE_30DAY_WINDOW,
-    seed: int | None = None,
+    seed: int = 73,
+    reporting_dates: list[str] | None = None,
 ) -> pd.DataFrame:
     """Generate a deterministic synthetic insurance sidecar for demonstration.
 
@@ -495,96 +634,108 @@ def _generate_synthetic_insurance_sidecar(
       - 20% : blank availability with all dates empty  (missing/unknown).
     The ``seed`` argument controls overall reproducibility; per-account
     determinism is achieved via SHA-256 hashing of the account number.
+    ``reporting_dates`` may supply one reporting date per account; synthetic
+    insurance dates are generated relative to those dates.
 
     Returns a DataFrame with columns:
         account_ref, crop_insurance_available, insurance_start_date,
         insurance_end_date.
     """
+    if reporting_dates is not None:
+        try:
+            reporting_date_count = len(reporting_dates)
+        except TypeError as exc:
+            raise ValueError(
+                "reporting_dates must contain exactly one date per account_number"
+            ) from exc
+        if reporting_date_count != len(account_numbers):
+            raise ValueError(
+                "reporting_dates must contain exactly one date per account_number"
+            )
+        parsed_reporting_dates = []
+        for index, reporting_text in enumerate(reporting_dates):
+            reporting = _parse_date(reporting_text)
+            if reporting is None:
+                account_number = account_numbers[index]
+                raise ValueError(
+                    "invalid reporting_date for account "
+                    f"{account_number!r}: {reporting_text!r}"
+                )
+            parsed_reporting_dates.append(reporting)
+    else:
+        fallback_reporting = date(2026, 10, 31)
+        parsed_reporting_dates = [fallback_reporting] * len(account_numbers)
+
+    _validate_synthetic_seed(seed)
     import random
 
-    rows = []
-    for i, acct in enumerate(account_numbers):
-        acct_seed = (seed or 0) ^ i
-        rng = random.Random(acct_seed)
+    rows_by_ref = {}
+    for index, acct in enumerate(account_numbers):
+        account_number = "" if acct is None else str(acct).strip()
+        acct_ref = _pseudonymise_account(account_number)
+        if not acct_ref or acct_ref in rows_by_ref:
+            continue
+        reporting = parsed_reporting_dates[index]
+        account_seed = int.from_bytes(
+            hashlib.sha256(account_number.encode("utf-8")).digest()[:8],
+            "big",
+        )
+        rng = random.Random((seed ^ account_seed) & ((1 << 64) - 1))
 
-        # Availability: Y (60%), N (20%), blank (20%)
         r = rng.random()
         if r < 0.6:
-            # Y record: generate dates that map to one of the five statuses
-            # Start date: some date in 2025–2026
-            year = rng.randint(2025, 2026)
-            month = rng.randint(1, 12)
-            day = rng.randint(1, 28)
-            start_date = date(year, month, day)
-
-            # Choose which Y-status this record will exhibit
             status_r = rng.random()
-            if status_r < 0.5:
-                # insured_active: end far beyond 30-day window
-                end_date = start_date + timedelta(days=rng.randint(90, 365))
+            if status_r < 0.25:
+                start_date = reporting - timedelta(days=rng.randint(30, 365))
+                end_date = reporting + timedelta(days=rng.randint(31, 365))
+            elif status_r < 0.5:
+                start_date = reporting - timedelta(days=rng.randint(30, 365))
+                end_date = reporting + timedelta(days=rng.randint(1, window))
             elif status_r < 0.75:
-                # expiring_within_30_days: end in [reporting+1, reporting+30]
-                # reporting_date is 2026-10-31, so end in 2026-11-01..2026-11-30
-                end_date = start_date + timedelta(days=rng.randint(1, 30))
-                # Ensure end after start
-                if end_date <= start_date:
-                    end_date = start_date + timedelta(days=rng.randint(1, 30))
-            elif status_r < 0.875:
-                # expired: end on or before reporting_date (2026-10-31)
-                end_date = start_date + timedelta(days=rng.randint(1, 180))
-                reporting = date(2026, 10, 31)
-                if end_date > reporting:
-                    end_date = reporting
+                start_date = reporting - timedelta(days=rng.randint(30, 365))
+                end_date = reporting - timedelta(days=rng.randint(0, 30))
             else:
-                # pending: start date after reporting_date
-                end_date = start_date + timedelta(days=rng.randint(30, 90))
-                start_date = date(2027, 1, 15)  # future start
-
+                start_date = reporting + timedelta(days=rng.randint(1, 90))
+                end_date = start_date + timedelta(days=rng.randint(30, 180))
             crop = "Y"
             start_str = start_date.isoformat()
             end_str = end_date.isoformat()
         elif r < 0.8:
-            # N record: explicitly uninsured
             crop = "N"
             start_str = ""
             end_str = ""
         else:
-            # Blank/missing: no insurance information
             crop = ""
             start_str = ""
             end_str = ""
 
-        acct_ref = _pseudonymise_account(acct)
-        rows.append(
-            {
-                "account_ref": acct_ref,
-                "crop_insurance_available": crop,
-                "insurance_start_date": start_str,
-                "insurance_end_date": end_str,
-            }
-        )
+        rows_by_ref[acct_ref] = {
+            "account_ref": acct_ref,
+            "crop_insurance_available": crop,
+            "insurance_start_date": start_str,
+            "insurance_end_date": end_str,
+            "insurance_data_source": "synthetic",
+        }
 
-    return pd.DataFrame(rows)
+    return pd.DataFrame(list(rows_by_ref.values()))
 
 
 def _generate_synthetic_sidecar(
     account_numbers: list[str],
     window: int = IRULE_30DAY_WINDOW,
-    seed: int | None = None,
+    seed: int = 73,
+    reporting_dates: list[str] | None = None,
 ) -> pd.DataFrame:
     """Convenience alias for ``_generate_synthetic_insurance_sidecar``.
 
     Kept for backward compatibility with any external imports.
     """
-    return _generate_synthetic_insurance_sidecar(account_numbers, window=window, seed=seed)
-
-
-def _pseudonymise_account(account_number: str) -> str:
-    """Deterministic SHA-256 pseudonym: first 16 hex characters."""
-
-    import hashlib
-
-    return hashlib.sha256(account_number.encode()).hexdigest()[:16]
+    return _generate_synthetic_insurance_sidecar(
+        account_numbers,
+        window=window,
+        seed=seed,
+        reporting_dates=reporting_dates,
+    )
 
 
 def _classify_insurance(
@@ -642,8 +793,9 @@ def _classify_insurance(
         # Rule 5: Future start date -> pending
         # We compare start_date against reporting_date; if start_date > reporting_date -> pending
         # But we need reporting_date as a date object
-        from datetime import date
-        reporting_dt = date.fromisoformat(reporting_date.strip()) if reporting_date else None
+        reporting_dt = _parse_date(reporting_date)
+        if reporting_dt is None:
+            return None, True
 
         # Actually let me re-read the rules more carefully:
         # "Y with a future insurance_start_date -> pending"
@@ -652,27 +804,55 @@ def _classify_insurance(
             return IRULE_PENDING, True
 
         # Rule 6: Y with insurance_end_date on or before reporting_date -> expired
-        if end_date <= reporting_dt:  # type: ignore[operator]
+        if end_date <= reporting_dt:
             return IRULE_EXPIRED, True
 
         # Rule 7: Y with insurance_end_date after reporting_date and on or before reporting_date + 30 days -> expiring_within_30_days
-        from datetime import timedelta
-        cutoff_dt = reporting_dt + timedelta(days=window)  # type: ignore[operator]
-        if reporting_dt and reporting_dt < end_date <= cutoff_dt:  # type: ignore[operator]
+        cutoff_dt = reporting_dt + timedelta(days=window)
+        if reporting_dt < end_date <= cutoff_dt:
             return IRULE_EXPIRING_WITHIN_30_DAYS, True
 
         # Rule 8: Y with insurance_end_date beyond reporting_date + 30 days -> insured_active
-        if reporting_dt and end_date > cutoff_dt:  # type: ignore[operator]
+        if end_date > cutoff_dt:
             return IRULE_INSURED_ACTIVE, True
 
     # Default fallthrough (should not happen with well-formed input)
     return IRULE_UNINSURED, True
 
 
+def _validate_insurance_record(
+    crop_insurance: str,
+    start_date_str: str,
+    end_date_str: str,
+) -> str | None:
+    """Return a validation reason, or None when the insurance record is valid."""
+    flag = str(crop_insurance or "").strip().upper()
+    start_text = str(start_date_str or "").strip()
+    end_text = str(end_date_str or "").strip()
+
+    if flag == "N":
+        if start_text or end_text:
+            return "inconsistent_insurance_record"
+        return None
+
+    if flag != "Y":
+        return "missing_or_invalid_insurance_data"
+
+    start_date = _parse_date(start_text)
+    end_date = _parse_date(end_text)
+    if start_date is None or end_date is None:
+        return "missing_or_invalid_insurance_data"
+    if start_date > end_date:
+        return "missing_or_invalid_insurance_data"
+    return None
+
+
 def run_insurance_classification(
     portfolio_path: str | Path,
     output_dir: str | Path,
     window: int = IRULE_30DAY_WINDOW,
+    seed: int = 73,
+    sidecar_input: str | Path | pd.DataFrame | None = None,
 ) -> dict:
     """Run the R2 insurance classification pipeline.
 
@@ -681,6 +861,11 @@ def run_insurance_classification(
     portfolio_path: path to the synthetic portfolio CSV
     output_dir: directory where insurance_classification_v1.csv will be written
     window: 30-day window configurable parameter (default 30)
+    seed: deterministic seed used only for synthetic sidecar generation
+    sidecar_input: optional independent sidecar CSV path or DataFrame. The
+        sidecar must contain pseudonymous account_ref and insurance fields.
+        When omitted, portfolio insurance columns take precedence over
+        deterministic synthetic generation.
 
     Returns
     -------
@@ -700,18 +885,66 @@ def run_insurance_classification(
     portfolio = pd.read_csv(portfolio_path, dtype=str).fillna("")
     portfolio_rows = len(portfolio)
 
-    # Extract reporting date from the portfolio's reporting_date field
-    # All rows should share the same reporting date; take the first non-empty value
-    reporting_date = ""
-    for val in portfolio["reporting_date"]:
-        if val.strip():
-            reporting_date = val.strip()
-            break
+    # ------------------------------------------------------------------
+    # Use an independently supplied sidecar when present; otherwise preserve
+    # the existing portfolio-column and synthetic generation behavior.
+    # ------------------------------------------------------------------
+    has_independent_sidecar = sidecar_input is not None
+    invalid_sidecar_ref_indices = set()
+    if has_independent_sidecar:
+        if isinstance(sidecar_input, pd.DataFrame):
+            sidecar = sidecar_input.copy()
+        elif isinstance(sidecar_input, (str, Path)):
+            sidecar = pd.read_csv(sidecar_input, dtype=str)
+        else:
+            raise TypeError("sidecar_input must be a CSV path, DataFrame, or None")
 
-    # ------------------------------------------------------------------
-    # Generate insurance sidecar from portfolio account numbers
-    # ------------------------------------------------------------------
-    if "crop_insurance_available" in portfolio.columns:
+        sidecar = sidecar.fillna("")
+        required_sidecar_columns = {
+            "account_ref",
+            "crop_insurance_available",
+            "insurance_start_date",
+            "insurance_end_date",
+        }
+        missing_sidecar_columns = sorted(
+            required_sidecar_columns - set(sidecar.columns)
+        )
+        if missing_sidecar_columns:
+            raise ValueError(
+                "sidecar_input is missing required columns: "
+                + ", ".join(missing_sidecar_columns)
+            )
+        sidecar = sidecar.reset_index(drop=True)
+        normalized_refs = []
+        for index, value in enumerate(sidecar["account_ref"].tolist()):
+            ref = str(value).strip()
+            if ref and not _is_pseudonymised_account_ref(ref):
+                invalid_sidecar_ref_indices.add(index)
+                normalized_refs.append("")
+            else:
+                normalized_refs.append(ref)
+        sidecar["account_ref"] = normalized_refs
+        if "insurance_data_source" not in sidecar.columns:
+            sidecar["insurance_data_source"] = "real"
+        else:
+            sidecar["insurance_data_source"] = (
+                sidecar["insurance_data_source"].astype(str).str.strip()
+            )
+            sidecar.loc[
+                sidecar["insurance_data_source"] == "",
+                "insurance_data_source",
+            ] = "real"
+
+        allowed_sources = {"real", "synthetic"}
+        invalid_sources = sorted(
+            set(sidecar["insurance_data_source"]) - allowed_sources
+        )
+        if invalid_sources:
+            raise ValueError(
+                "insurance_data_source must contain only 'real' or 'synthetic'"
+            )
+
+    elif "crop_insurance_available" in portfolio.columns:
         # Portfolio contains insurance columns — use the real sidecar generator
         sidecar = _generate_insurance_sidecar(portfolio)
     else:
@@ -719,17 +952,73 @@ def run_insurance_classification(
         # synthetic sidecar generator for demonstration/testing purposes.
         # This ensures the classification pipeline produces meaningful
         # results (all five business statuses) without inventing real PNB data.
-        seed = int(hashlib.sha256(os.urandom(16)).hexdigest()[:8], 16)
+        account_numbers_for_synthetic = []
+        reporting_dates_for_synthetic = []
+        if "account number" in portfolio.columns:
+            account_counts = {}
+            for account_number in (
+                str(value).strip() for value in portfolio["account number"].tolist()
+            ):
+                if account_number:
+                    ref = _pseudonymise_account(account_number)
+                    account_counts[ref] = account_counts.get(ref, 0) + 1
+
+            for _, prow in portfolio.iterrows():
+                account_number = str(prow.get("account number", "")).strip()
+                reporting_date = (
+                    str(prow.get("reporting_date", "")).strip()
+                    if "reporting_date" in portfolio.columns
+                    else ""
+                )
+                account_ref = _pseudonymise_account(account_number)
+                if (
+                    account_number
+                    and account_ref
+                    and account_counts.get(account_ref, 0) == 1
+                    and _parse_date(reporting_date) is not None
+                ):
+                    account_numbers_for_synthetic.append(account_number)
+                    reporting_dates_for_synthetic.append(reporting_date)
+
         sidecar = _generate_synthetic_insurance_sidecar(
-            portfolio["account number"].tolist(), seed=seed
+            account_numbers_for_synthetic,
+            seed=seed,
+            reporting_dates=reporting_dates_for_synthetic,
         )
 
-    # Build a lookup from account_ref to sidecar row
+    # Build a lookup without silently overwriting duplicate sidecar refs.
     sidecar_lookup = {}
-    for _, srow in sidecar.iterrows():
-        ref = srow["account_ref"]
-        if ref:  # skip empty account_ref
+    sidecar_ref_counts = {}
+    blank_sidecar_ref_rows = 0
+    for row_index, (_, srow) in enumerate(sidecar.iterrows()):
+        if row_index in invalid_sidecar_ref_indices:
+            continue
+        ref = str(srow.get("account_ref", "")).strip()
+        if not ref:
+            blank_sidecar_ref_rows += 1
+            continue
+        sidecar_ref_counts[ref] = sidecar_ref_counts.get(ref, 0) + 1
+        if sidecar_ref_counts[ref] == 1:
             sidecar_lookup[ref] = srow
+
+    duplicate_sidecar_refs = sorted(
+        ref for ref, count in sidecar_ref_counts.items() if count > 1
+    )
+    portfolio_refs = {
+        _pseudonymise_account(str(prow.get("account number", "")).strip())
+        for _, prow in portfolio.iterrows()
+    }
+    portfolio_refs.discard("")
+    portfolio_ref_counts = {}
+    for _, prow in portfolio.iterrows():
+        account_number = str(prow.get("account number", "")).strip()
+        ref = _pseudonymise_account(account_number)
+        if ref:
+            portfolio_ref_counts[ref] = portfolio_ref_counts.get(ref, 0) + 1
+    duplicate_portfolio_refs = sorted(
+        ref for ref, count in portfolio_ref_counts.items() if count > 1
+    )
+    extra_sidecar_refs = sorted(set(sidecar_lookup) - portfolio_refs)
 
     # ------------------------------------------------------------------
     # Classify each portfolio account
@@ -737,10 +1026,67 @@ def run_insurance_classification(
     classified_rows = []
     invalid_accounts = []
     invalid_records = []
+    portfolio_invalid_rows = 0
+
+    if invalid_sidecar_ref_indices:
+        invalid_records.append({
+            "account_ref": "",
+            "validation_reason": "invalid_account_ref",
+        })
+    if has_independent_sidecar:
+        if blank_sidecar_ref_rows:
+            invalid_records.append({
+                "account_ref": "",
+                "validation_reason": "missing_sidecar_account_ref",
+            })
+    for ref in duplicate_sidecar_refs:
+        invalid_records.append({
+            "account_ref": ref,
+            "validation_reason": "duplicate_sidecar_account_ref",
+        })
+    for ref in extra_sidecar_refs:
+        invalid_records.append({
+            "account_ref": ref,
+            "validation_reason": "extra_sidecar_account_ref",
+        })
 
     for _, prow in portfolio.iterrows():
         account_number = str(prow.get("account number", "")).strip()
         account_ref = _pseudonymise_account(account_number) if account_number else ""
+        reporting_date = str(prow.get("reporting_date", "")).strip()
+
+        if not account_number:
+            invalid_accounts.append("")
+            portfolio_invalid_rows += 1
+            invalid_records.append({
+                "account_ref": "",
+                "validation_reason": "missing_account_number",
+            })
+            continue
+
+        if account_ref in duplicate_portfolio_refs:
+            invalid_accounts.append(account_ref)
+            portfolio_invalid_rows += 1
+            invalid_records.append({
+                "account_ref": account_ref,
+                "validation_reason": "duplicate_portfolio_account_ref",
+            })
+            continue
+
+        reporting_dt = _parse_date(reporting_date)
+        if reporting_dt is None:
+            invalid_accounts.append(account_ref)
+            portfolio_invalid_rows += 1
+            invalid_records.append({
+                "account_ref": account_ref,
+                "validation_reason": "missing_or_invalid_reporting_date",
+            })
+            continue
+
+        if account_ref in duplicate_sidecar_refs:
+            invalid_accounts.append(account_ref)
+            portfolio_invalid_rows += 1
+            continue
 
         # Look up sidecar record by account_ref
         srow = sidecar_lookup.get(account_ref)
@@ -748,6 +1094,7 @@ def run_insurance_classification(
         # Case: missing sidecar record
         if srow is None:
             invalid_accounts.append(account_ref)
+            portfolio_invalid_rows += 1
             invalid_records.append({
                 "account_ref": account_ref,
                 "validation_reason": "missing_sidecar_record",
@@ -758,18 +1105,17 @@ def run_insurance_classification(
         start_date = srow.get("insurance_start_date", "") or ""
         end_date = srow.get("insurance_end_date", "") or ""
 
-        # Determine if crop_insurance_available is N or Y
-        flag = crop_insurance.strip().upper() if crop_insurance else ""
-
-        # For N records, insurance dates should be blank
-        # Flag inconsistent records where appropriate
-        if flag == "N":
-            # If start or end date is present, it's inconsistent
-            has_start = bool(start_date.strip())
-            has_end = bool(end_date.strip())
-            # We'll still classify as uninsured but note the inconsistency
-            # The test "Missing sidecar record for a portfolio account" and
-            # "Extra sidecar account reference not present in portfolio" are separate cases
+        validation_reason = _validate_insurance_record(
+            crop_insurance, start_date, end_date
+        )
+        if validation_reason is not None:
+            invalid_accounts.append(account_ref)
+            portfolio_invalid_rows += 1
+            invalid_records.append({
+                "account_ref": account_ref,
+                "validation_reason": validation_reason,
+            })
+            continue
 
         status, window_applied = _classify_insurance(
             crop_insurance, start_date, end_date, reporting_date, window
@@ -778,6 +1124,7 @@ def run_insurance_classification(
         # Handle validation errors (status is None)
         if status is None:
             invalid_accounts.append(account_ref)
+            portfolio_invalid_rows += 1
             invalid_records.append({
                 "account_ref": account_ref,
                 "validation_reason": "missing_or_invalid_insurance_data",
@@ -794,6 +1141,7 @@ def run_insurance_classification(
                 "reporting_date": reporting_date,
                 "insurance_status": status,
                 "insurance_30day_window_applied": window_applied,
+                "insurance_data_source": srow.get("insurance_data_source", "real"),
             }
         )
 
@@ -809,6 +1157,7 @@ def run_insurance_classification(
             "reporting_date",
             "insurance_status",
             "insurance_30day_window_applied",
+            "insurance_data_source",
         ],
     )
     output_df.to_csv(
@@ -816,9 +1165,19 @@ def run_insurance_classification(
         index=False,
     )
 
+    # Keep one report row per distinct reference/reason finding. Portfolio
+    # row counts are tracked separately and remain row-based.
+    unique_invalid_records = []
+    seen_invalid_findings = set()
+    for record in invalid_records:
+        finding = (record["account_ref"], record["validation_reason"])
+        if finding not in seen_invalid_findings:
+            seen_invalid_findings.add(finding)
+            unique_invalid_records.append(record)
+
     # Write invalid account validation report
     invalid_df = pd.DataFrame(
-        invalid_records,
+        unique_invalid_records,
         columns=["account_ref", "validation_reason"],
     )
     invalid_df.to_csv(
@@ -827,7 +1186,7 @@ def run_insurance_classification(
     )
 
     # Account-level reconciliation
-    accounted_rows = len(classified_rows) + len(invalid_accounts)
+    accounted_rows = len(classified_rows) + portfolio_invalid_rows
     unaccounted_rows = portfolio_rows - accounted_rows
 
     reconciliation_status = (
@@ -838,9 +1197,13 @@ def run_insurance_classification(
         "portfolio_rows": portfolio_rows,
         "classified_rows": len(classified_rows),
         "invalid_accounts": invalid_accounts,
-        "invalid_rows": len(invalid_records),
+        "invalid_rows": portfolio_invalid_rows,
         "accounted_rows": accounted_rows,
         "unaccounted_rows": unaccounted_rows,
+        "invalid_sidecar_account_ref_rows": len(invalid_sidecar_ref_indices),
+        "duplicate_sidecar_account_refs": duplicate_sidecar_refs,
+        "extra_sidecar_account_refs": extra_sidecar_refs,
+        "duplicate_portfolio_account_refs": duplicate_portfolio_refs,
         "reconciliation_status": reconciliation_status,
         "discrepancy_rupees": 0,
     }
