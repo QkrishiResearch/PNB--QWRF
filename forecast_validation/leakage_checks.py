@@ -59,7 +59,11 @@ def verify_no_forbidden_features(
     """Raise LeakageError if any feature uses forbidden full-period / LOO prefixes."""
     bad = [f for f in features if any(f.startswith(pfx) for pfx in forbidden_prefixes)]
     if bad:
-        raise LeakageError(f"{context}: detected forbidden leaky features {bad}")
+        raise LeakageError(
+            f"{context}: detected forbidden leaky features {bad}",
+            violations=len(bad),
+            items_checked=len(features),
+        )
 
 
 def verify_horizon_prefixes(
@@ -71,7 +75,9 @@ def verify_horizon_prefixes(
     bad = [f for f in features if not any(f.startswith(pfx) for pfx in allowed_prefixes)]
     if bad:
         raise LeakageError(
-            f"{context}: weather features {bad} violate allowed prefixes {allowed_prefixes}"
+            f"{context}: weather features {bad} violate allowed prefixes {allowed_prefixes}",
+            violations=len(bad),
+            items_checked=len(features),
         )
 
 
@@ -297,10 +303,11 @@ def audit_all_forecaster_leakage(repo_root: Path) -> pd.DataFrame:
             cfg_p = tmp / "yield_cfg_f1.json"
             cfg_p.write_text(json.dumps(f1_cfg), encoding="utf-8")
 
-            active = ["Ridge", "RandomForest", "XGBoost"] if CatBoostRegressor is None else None
+            if CatBoostRegressor is None:
+                raise ImportError("catboost is required for reproducible Issue #52 validation audits")
             with contextlib.redirect_stdout(io.StringIO()):
-                out_clean = run_training_pipeline(str(ml_path), str(cfg_p), str(tmp / "clean"), active_models=active)
-                out_pert = run_training_pipeline(str(pert_csv), str(cfg_p), str(tmp / "pert"), active_models=active)
+                out_clean = run_training_pipeline(str(ml_path), str(cfg_p), str(tmp / "clean"))
+                out_pert = run_training_pipeline(str(pert_csv), str(cfg_p), str(tmp / "pert"))
 
             pc = out_clean["predictions"].sort_values(["district_code", "crop", "model"]).reset_index(drop=True)
             pp = out_pert["predictions"].sort_values(["district_code", "crop", "model"]).reset_index(drop=True)
@@ -310,7 +317,7 @@ def audit_all_forecaster_leakage(repo_root: Path) -> pd.DataFrame:
                 out_clean["fold_metrics"]["selected_features"],
                 out_pert["fold_metrics"]["selected_features"],
             )
-            models_run = 4 if active is not None else 5
+            models_run = int(pc["model"].nunique())
             return len(pc), f"Real run_training_pipeline() Fold-1 ({len(pc)} rows across {models_run} models), OOF conformal intervals, and weather selection invariant under 2018-target + 2019 perturbation"
 
     records.append(_record_audit_check("Issue_50_Yield", "real_pipeline_perturbation_invariance", _check_real_yield_e2e))
@@ -322,9 +329,14 @@ def audit_all_forecaster_leakage(repo_root: Path) -> pd.DataFrame:
             # Check production unit identity & scenario range integrity across committed output
             valid_ay = prod_df.dropna(subset=["predicted_area_1000_ha", "predicted_yield_kg_per_ha"])
             calc = valid_ay["predicted_area_1000_ha"] * valid_ay["predicted_yield_kg_per_ha"] / 1000.0
-            max_unit_diff = float((valid_ay["predicted_production_1000_tons"] - calc).abs().max())
-            if max_unit_diff > 1e-6:
-                raise LeakageError(f"Issue_51 unit identity violated: max_diff={max_unit_diff}")
+            unit_diffs = (valid_ay["predicted_production_1000_tons"] - calc).abs()
+            bad_unit = int((unit_diffs > 1e-6).sum())
+            if bad_unit > 0:
+                raise LeakageError(
+                    f"Issue_51 unit identity violated: {bad_unit} rows, max_diff={float(unit_diffs.max())}",
+                    violations=bad_unit,
+                    items_checked=len(valid_ay),
+                )
 
             integ = check_interval_integrity(
                 prod_df["predicted_production_1000_tons"].values,
@@ -332,15 +344,32 @@ def audit_all_forecaster_leakage(repo_root: Path) -> pd.DataFrame:
                 prod_df["production_scenario_range_high_1000_tons"].values,
             )
             if not integ["intervals_valid"]:
-                raise LeakageError(f"Issue_51 scenario range integrity failed: {integ}")
+                bad_int = max(1, integ["n_inverted"] + integ["n_point_outside"])
+                raise LeakageError(
+                    f"Issue_51 scenario range integrity failed: {integ}",
+                    violations=bad_int,
+                    items_checked=len(prod_df),
+                )
 
-            # Run real compute_production_forecast with 2019 corrupted in ml_df
+            # Run real compute_production_forecast with 2019 corrupted across ml_df, yield_df, and area_df
             ml_2019_pert = _perturb_future_and_targets(ml_df, test_year=2019)
+            yield_2019_pert = yield_df.copy()
+            y19_mask = yield_2019_pert["test_year"] == 2019
+            for col in ["predicted_yield_anomaly", "pi_lower_80", "pi_upper_80", "actual_yield_anomaly"]:
+                if col in yield_2019_pert.columns:
+                    yield_2019_pert.loc[y19_mask, col] = 99999.0
+
+            area_2019_pert = area_df.copy()
+            a19_mask = area_2019_pert["year"] == 2019
+            for col in area_2019_pert.columns:
+                if col.startswith("pred_") or col.endswith("_pi_low") or col.endswith("_pi_high"):
+                    area_2019_pert.loc[a19_mask, col] = 99999.0
+
             anom_path = repo_root / "yield_feature_engineering" / "yield_anomalies_forward_chaining_v1.csv"
             anom_df = pd.read_csv(anom_path) if anom_path.exists() else None
             with contextlib.redirect_stdout(io.StringIO()):
-                p_clean, _ = compute_production_forecast(yield_df.copy(), ml_df, anom_df)
-                p_pert, _ = compute_production_forecast(yield_df.copy(), ml_2019_pert, anom_df)
+                p_clean, _ = compute_production_forecast(yield_df.copy(), ml_df, anom_df, area_df=area_df.copy())
+                p_pert, _ = compute_production_forecast(yield_2019_pert, ml_2019_pert, anom_df, area_df=area_2019_pert)
 
             c18 = p_clean[p_clean["year"] == 2018].sort_values(["district_code", "crop", "model"]).reset_index(drop=True)
             p18 = p_pert[p_pert["year"] == 2018].sort_values(["district_code", "crop", "model"]).reset_index(drop=True)
@@ -350,20 +379,23 @@ def audit_all_forecaster_leakage(repo_root: Path) -> pd.DataFrame:
                 "production_scenario_range_low_1000_tons", "production_scenario_range_high_1000_tons",
             ]
             pd.testing.assert_frame_equal(c18[check_cols], p18[check_cols], atol=1e-10)
-            return len(prod_df), f"Real compute_production_forecast() 2018 rows ({len(c18)}) invariant to 2019 perturbation; unit identity & interval ordering valid across all {len(prod_df)} rows"
+            return len(prod_df), f"Real compute_production_forecast() 2018 rows ({len(c18)}) invariant to 2019 perturbation across ml_df/yield_df/area_df; unit identity & interval ordering valid across all {len(prod_df)} rows"
 
         records.append(_record_audit_check("Issue_51_Production", "real_pipeline_perturbation_and_integrity", _check_real_prod_e2e_and_integrity))
 
     # --- 4. Zero Silent Imputation Check ---
     def _check_no_silent_imputation() -> tuple[int, str]:
         eng = engineer_causal_lag_features(ml_df)
-        if not eng[eng["year"] == 2015]["lag_area_1"].isna().all():
-            raise LeakageError("2015 lag_area_1 is not all NaN (silent imputation detected)")
-        if not eng[eng["year"] == 2016]["lag_area_2"].isna().all():
-            raise LeakageError("2016 lag_area_2 is not all NaN (silent imputation detected)")
-        if not ml_df[ml_df["year"].isin([2015, 2016])]["yield_anomaly_kg_per_ha"].isna().all():
-            raise LeakageError("2015-2016 yield_anomaly_kg_per_ha is not all NaN")
         n_checked = int(ml_df["year"].isin([2015, 2016]).sum())
+        bad_lag1 = int(eng[eng["year"] == 2015]["lag_area_1"].notna().sum())
+        if bad_lag1 > 0:
+            raise LeakageError("2015 lag_area_1 is not all NaN (silent imputation detected)", violations=bad_lag1, items_checked=n_checked)
+        bad_lag2 = int(eng[eng["year"] == 2016]["lag_area_2"].notna().sum())
+        if bad_lag2 > 0:
+            raise LeakageError("2016 lag_area_2 is not all NaN (silent imputation detected)", violations=bad_lag2, items_checked=n_checked)
+        bad_anom = int(ml_df[ml_df["year"].isin([2015, 2016])]["yield_anomaly_kg_per_ha"].notna().sum())
+        if bad_anom > 0:
+            raise LeakageError("2015-2016 yield_anomaly_kg_per_ha is not all NaN", violations=bad_anom, items_checked=n_checked)
         return n_checked, f"Verified early-history lags and 2015-2016 yield anomalies stay NaN across {n_checked} rows (zero silent imputation)"
 
     records.append(_record_audit_check("Issue_7_and_Forecasters", "zero_silent_imputation", _check_no_silent_imputation))

@@ -10,6 +10,11 @@ VALID_MODES = ("expanding", "fixed_origin", "explicit")
 class LeakageError(ValueError):
     """Raised when temporal leakage, future peeking, or forbidden features are detected."""
 
+    def __init__(self, message: str, *, violations: int = 1, items_checked: int = 0) -> None:
+        super().__init__(message)
+        self.violations = int(violations)
+        self.items_checked = int(items_checked)
+
 
 def _resolve_mode(validation_cfg: dict[str, Any]) -> str:
     mode = validation_cfg.get("mode")
@@ -38,6 +43,7 @@ def generate_folds(
             raise ValueError("mode 'explicit' requires a non-empty validation.folds list")
         return [
             {
+                **f,
                 "fold": int(f.get("fold", idx)),
                 "train_years": sorted(int(y) for y in f["train_years"]),
                 "test_year": int(f["test_year"]),
@@ -105,14 +111,14 @@ def validate_folds(
             raise ValueError(f"Fold {fold_id} has empty train_years.")
         if max(train_years) >= ty:
             raise LeakageError(
-                f"Temporal leakage in fold {fold_id}: max(train_years)={max(train_years)} >= test_year={ty}"
+                f"Temporal leakage in fold {fold_id}: max(train_years)={max(train_years)} leaks into test_year={ty}"
             )
         if ty in train_years:
             raise LeakageError(f"Temporal leakage in fold {fold_id}: test_year={ty} present in train_years")
 
         n_test = int((df_eval[year_col] == ty).sum())
         if n_test == 0:
-            raise ValueError(f"Fold {fold_id}: test_year={ty} has zero rows with targets.")
+            raise ValueError(f"Fold {fold_id}: test_year={ty} has no rows with targets.")
 
         train_df = df_eval[df_eval[year_col].isin(train_years)]
         if len(train_df) < min_training_rows:
@@ -168,7 +174,9 @@ def audit_prediction_splits(
 
     if violations > 0:
         raise LeakageError(
-            f"{forecaster_name}: detected {violations} rows where train_years >= {year_col}."
+            f"{forecaster_name}: detected {violations} rows where train_years >= {year_col}.",
+            violations=violations,
+            items_checked=checked_rows,
         )
 
     return {

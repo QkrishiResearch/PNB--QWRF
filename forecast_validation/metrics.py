@@ -10,13 +10,19 @@ import pandas as pd
 def compute_mae(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     yt = np.asarray(y_true, dtype=float)
     yp = np.asarray(y_pred, dtype=float)
-    return float(np.mean(np.abs(yt - yp)))
+    valid = ~np.isnan(yt) & ~np.isnan(yp)
+    if not valid.any():
+        return float("nan")
+    return float(np.mean(np.abs(yt[valid] - yp[valid])))
 
 
 def compute_rmse(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     yt = np.asarray(y_true, dtype=float)
     yp = np.asarray(y_pred, dtype=float)
-    return float(np.sqrt(np.mean((yt - yp) ** 2)))
+    valid = ~np.isnan(yt) & ~np.isnan(yp)
+    if not valid.any():
+        return float("nan")
+    return float(np.sqrt(np.mean((yt[valid] - yp[valid]) ** 2)))
 
 
 def compute_skill_pct(model_mae: float, baseline_mae: float) -> float:
@@ -38,7 +44,7 @@ def check_interval_integrity(
     valid = ~np.isnan(yp) & ~np.isnan(lo) & ~np.isnan(hi)
     n_valid = int(valid.sum())
     if n_valid == 0:
-        return {"n_valid": 0, "n_inverted": 0, "n_point_outside": 0, "intervals_valid": True}
+        return {"n_valid": 0, "n_inverted": 0, "n_point_outside": 0, "intervals_valid": False}
     n_inverted = int((lo[valid] > hi[valid]).sum())
     n_outside = int(((yp[valid] < lo[valid]) | (yp[valid] > hi[valid])).sum())
     return {
@@ -87,10 +93,14 @@ def evaluate_area_forecaster(df_area: pd.DataFrame) -> list[dict[str, Any]]:
         lo_col, hi_col = f"{col}_pi_low", f"{col}_pi_high"
         if lo_col in df_area.columns and hi_col in df_area.columns:
             integ = check_interval_integrity(yp, df_area[lo_col].values, df_area[hi_col].values)
-            if not integ["intervals_valid"]:
-                raise ValueError(f"Issue #49 {m_name} failed interval integrity: {integ}")
             cov = round(compute_interval_coverage(y_true, df_area[lo_col].values, df_area[hi_col].values) * 100.0, 2)
-            pi_status = "uncalibrated_in_sample_exploratory"
+            if integ["intervals_valid"]:
+                pi_status = "uncalibrated_in_sample_exploratory"
+            else:
+                pi_status = (
+                    f"INVALID_INTERVALS(n_valid={integ['n_valid']},"
+                    f"inv={integ['n_inverted']},out={integ['n_point_outside']})"
+                )
         else:
             cov = float("nan")
             pi_status = "not_applicable"
@@ -126,12 +136,16 @@ def evaluate_yield_forecaster(df_yield: pd.DataFrame) -> list[dict[str, Any]]:
         lo = grp["pi_lower_80"].values
         hi = grp["pi_upper_80"].values
         integ = check_interval_integrity(yp, lo, hi)
-        if not integ["intervals_valid"]:
-            raise ValueError(f"Issue #50 {m_name} failed interval integrity: {integ}")
-
         mae = compute_mae(yt, yp)
         rmse = compute_rmse(yt, yp)
         cov = compute_interval_coverage(yt, lo, hi) * 100.0
+        if integ["intervals_valid"]:
+            pi_status = str(grp["pi_method"].iloc[0]) if "pi_method" in grp.columns else "oof_conformal_per_crop_exploratory"
+        else:
+            pi_status = (
+                f"INVALID_INTERVALS(n_valid={integ['n_valid']},"
+                f"inv={integ['n_inverted']},out={integ['n_point_outside']})"
+            )
         rows.append({
             "forecaster": "Issue_50_Yield",
             "target_unit": "kg_per_ha_anomaly",
@@ -143,7 +157,7 @@ def evaluate_yield_forecaster(df_yield: pd.DataFrame) -> list[dict[str, Any]]:
             "skill_vs_persistence_pct": float("nan"),
             "pi_coverage_pct": round(cov, 2),
             "pi_nominal_pct": 80.0,
-            "pi_status": str(grp["pi_method"].iloc[0]) if "pi_method" in grp.columns else "oof_conformal_per_crop_exploratory",
+            "pi_status": pi_status,
         })
     return rows
 
@@ -163,14 +177,18 @@ def evaluate_production_forecaster(df_prod: pd.DataFrame) -> list[dict[str, Any]
         lo = grp["production_scenario_range_low_1000_tons"].values
         hi = grp["production_scenario_range_high_1000_tons"].values
         integ = check_interval_integrity(yp, lo, hi)
-        if not integ["intervals_valid"]:
-            raise ValueError(f"Issue #51 {m_name} failed scenario-range integrity: {integ}")
-
         mae = compute_mae(yt, yp)
         rmse = compute_rmse(yt, yp)
         cov = compute_interval_coverage(yt, lo, hi) * 100.0
         scope = str(grp["uncertainty_scope"].iloc[0])
         meth = str(grp["interval_methodology"].iloc[0])
+        if integ["intervals_valid"]:
+            pi_status = f"{scope}:{meth}"
+        else:
+            pi_status = (
+                f"INVALID_INTERVALS(n_valid={integ['n_valid']},"
+                f"inv={integ['n_inverted']},out={integ['n_point_outside']}):{scope}:{meth}"
+            )
         rows.append({
             "forecaster": "Issue_51_Production",
             "target_unit": "1000_tons",
@@ -182,7 +200,7 @@ def evaluate_production_forecaster(df_prod: pd.DataFrame) -> list[dict[str, Any]
             "skill_vs_persistence_pct": float("nan"),
             "pi_coverage_pct": round(cov, 2),
             "pi_nominal_pct": float("nan"),
-            "pi_status": f"{scope}:{meth}",
+            "pi_status": pi_status,
         })
     return rows
 

@@ -170,6 +170,9 @@ def build_models(config, active_models=None):
     the inner calibration folds and the experiments)."""
     m = config["models"]
     wanted = list(active_models) if active_models is not None else list(MODEL_NAMES)
+    unknown = [name for name in wanted if name not in MODEL_NAMES]
+    if unknown:
+        raise ValueError(f"Unknown model(s) requested: {unknown}. Valid models: {list(MODEL_NAMES)}")
     builders = {
         "Ridge": lambda: Ridge(alpha=m["Ridge"]["alpha"], fit_intercept=m["Ridge"]["fit_intercept"],
                                random_state=m["Ridge"]["random_state"]),

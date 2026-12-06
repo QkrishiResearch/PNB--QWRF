@@ -176,6 +176,20 @@ class TestForecastValidation(unittest.TestCase):
         self.assertEqual(row["violations"], 1)
         self.assertIn("Simulated pipeline leak", row["details"])
 
+        # Multi-row leakage propagates exact violations & items_checked counts
+        multi_bad = pd.DataFrame({
+            "year": [2018, 2018, 2019],
+            "train_years": ["2017;2018", "2018", "2016;2017"],
+        })
+        multi_row = _record_audit_check(
+            "Simulated_Multi",
+            "multi_row_leak",
+            lambda: (audit_prediction_splits(multi_bad, "Simulated_Multi")["rows_checked"], "ok"),
+        )
+        self.assertFalse(multi_row["passed"])
+        self.assertEqual(multi_row["violations"], 2)
+        self.assertEqual(multi_row["items_checked"], 3)
+
     def test_shared_splitter_is_actually_imported_by_forecasters(self):
         import area_forecast.build_area_forecast as af_mod
         import yield_forecast.folds as yf_folds
@@ -208,6 +222,13 @@ class TestForecastValidation(unittest.TestCase):
         self.assertEqual(bad_integ["n_inverted"], 1)
         self.assertEqual(bad_integ["n_point_outside"], 2)
 
+        # All-NaN intervals must fail integrity check, and MAE/RMSE must be NaN-safe
+        all_nan = check_interval_integrity(np.array([10.0, 20.0]), np.array([np.nan, np.nan]), np.array([np.nan, np.nan]))
+        self.assertFalse(all_nan["intervals_valid"])
+        self.assertEqual(all_nan["n_valid"], 0)
+        self.assertAlmostEqual(compute_mae(np.array([10.0, np.nan, 30.0]), np.array([12.0, 5.0, 30.0])), 1.0)
+        self.assertAlmostEqual(compute_rmse(np.array([10.0, np.nan, 30.0]), np.array([12.0, 5.0, 30.0])), float(np.sqrt(2.0)))
+
         summary_df = evaluate_all_forecasters(REPO_ROOT)
         expected_forecasters = {"Issue_49_Area", "Issue_50_Yield", "Issue_51_Production"}
         self.assertTrue(expected_forecasters.issubset(set(summary_df["forecaster"].unique())))
@@ -222,6 +243,29 @@ class TestForecastValidation(unittest.TestCase):
             flags_df["total_obs"]
             == flags_df["nonzero_area_obs"] + flags_df["zero_area_obs"] + flags_df["missing_area_obs"]
         ).all()))
+
+        # Crop missing from one expected fold year must report min_fold_test_n=0 and LOW_SAMPLE
+        area_missing_crop = area_df[~((area_df["crop"] == "rice") & (area_df["year"] == 2019))].copy()
+        flags_missing = compute_crop_sample_flags(self.ml_df, area_df=area_missing_crop, yield_df=yield_df)
+        rice_row = flags_missing[flags_missing["crop"] == "rice"].iloc[0]
+        self.assertEqual(int(rice_row["min_fold_test_n_area"]), 0)
+        self.assertTrue(bool(rice_row["low_sample_area_flag"]))
+
+    def test_unknown_model_and_explicit_fold_keys(self):
+        import json
+        from yield_forecast.train_forecast import build_models
+
+        with open(REPO_ROOT / "yield_forecast" / "models" / "model_config.json", "r", encoding="utf-8") as f:
+            y_cfg = json.load(f)
+        with self.assertRaises(ValueError):
+            build_models(y_cfg, active_models=["Ridge", "XGBost"])
+
+        folds = generate_folds(
+            {"mode": "explicit", "folds": [{"fold": 1, "train_years": [2015, 2016], "test_year": 2017, "note": "keep_me"}]},
+            [2017],
+            [2015, 2016, 2017],
+        )
+        self.assertEqual(folds[0]["note"], "keep_me")
 
     def test_one_command_reproducibility_in_tmp_dir(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -5,6 +5,6 @@ Issue_51_Production,forward_chaining_split_audit,1280,0,True,All 1280 rows satis
 Issue_49_Area,actual_selected_features_and_horizon,14,0,True,Audited actual selected features across 14 fold-model rows; strictly wact__rabi_prev__*
 Issue_50_Yield,actual_selected_features_and_horizon,10,0,True,"Audited actual selected features across 10 fold-model rows; strictly wanom__*, zero loyo/loy features"
 Issue_49_Area,real_pipeline_perturbation_invariance,143,0,True,"Real run_area_forecast() Fold-1 predictions (143 rows x 7 models), crop_scale, best_params, and weather selection invariant under 2018-target + 2019 perturbation"
-Issue_50_Yield,real_pipeline_perturbation_invariance,512,0,True,"Real run_training_pipeline() Fold-1 (512 rows across 4 models), OOF conformal intervals, and weather selection invariant under 2018-target + 2019 perturbation"
-Issue_51_Production,real_pipeline_perturbation_and_integrity,1280,0,True,Real compute_production_forecast() 2018 rows (640) invariant to 2019 perturbation; unit identity & interval ordering valid across all 1280 rows
+Issue_50_Yield,real_pipeline_perturbation_invariance,640,0,True,"Real run_training_pipeline() Fold-1 (640 rows across 5 models), OOF conformal intervals, and weather selection invariant under 2018-target + 2019 perturbation"
+Issue_51_Production,real_pipeline_perturbation_and_integrity,1280,0,True,Real compute_production_forecast() 2018 rows (640) invariant to 2019 perturbation across ml_df/yield_df/area_df; unit identity & interval ordering valid across all 1280 rows
 Issue_7_and_Forecasters,zero_silent_imputation,286,0,True,Verified early-history lags and 2015-2016 yield anomalies stay NaN across 286 rows (zero silent imputation)

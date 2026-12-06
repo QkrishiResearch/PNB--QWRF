@@ -289,7 +289,8 @@ def run_area_forecast(
     all_years = sorted(df["year"].unique().tolist())
     years_with_targets = sorted(df[df["area_log_delta"].notna()]["year"].unique().tolist())
     folds = generate_folds(config["validation"], years_with_targets, all_years)
-    validate_folds(folds, df[df["area_log_delta"].notna()], year_col="year")
+    min_train_rows = int(config["validation"].get("min_training_rows", 8))
+    validate_folds(folds, df[df["area_log_delta"].notna()], min_training_rows=min_train_rows, year_col="year")
 
     for f_info in folds:
         fold_idx = int(f_info["fold"])
