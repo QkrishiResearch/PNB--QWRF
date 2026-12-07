@@ -11,6 +11,8 @@ written to CSV.
 from __future__ import annotations
 
 import hashlib
+import hmac
+import os
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -27,18 +29,41 @@ EXCLUDE_AMBIGUOUS_STATE = "ambiguous_state"
 EXCLUDE_MISSING_BALANCE = "missing_balance"
 EXCLUDE_MISSING_BRANCH = "missing_branch"
 EXCLUDE_MISSING_SECTOR = "missing_sector"
+EXCLUDE_MISSING_ACCOUNT = "missing_account_number"
+EXCLUDE_DUPLICATE_ACCOUNT = "duplicate_account_number"
 EXCLUDE_NEGATIVE_BALANCE = "negative_balance"
 
 
 # ---------------------------------------------------------------------------
 # Shared pseudonymisation and district-code normalization
 # ---------------------------------------------------------------------------
+PSEUDONYM_KEY_ENV = "QWRF_PSEUDONYM_KEY"
+_MIN_PSEUDONYM_KEY_BYTES = 16
+
+
+def _pseudonym_key() -> bytes:
+    """Return the secret HMAC key for account pseudonyms.
+
+    The key is read from the environment and never stored in the repository.
+    Without it, account numbers could be recovered by hashing candidate numbers,
+    so pseudonymisation refuses to run.
+    """
+    key = os.environ.get(PSEUDONYM_KEY_ENV, "").encode("utf-8")
+    if len(key) < _MIN_PSEUDONYM_KEY_BYTES:
+        raise RuntimeError(
+            f"{PSEUDONYM_KEY_ENV} must be set to a secret of at least "
+            f"{_MIN_PSEUDONYM_KEY_BYTES} bytes before pseudonymising accounts"
+        )
+    return key
+
+
 def _pseudonymise_account(account_number: str | None) -> str:
-    """Return a deterministic SHA-256 pseudonym after trimming whitespace."""
+    """Return a keyed (HMAC-SHA256) pseudonym after trimming whitespace."""
     normalised = "" if account_number is None else str(account_number).strip()
     if not normalised:
         return ""
-    return hashlib.sha256(normalised.encode("utf-8")).hexdigest()[:16]
+    digest = hmac.new(_pseudonym_key(), normalised.encode("utf-8"), hashlib.sha256)
+    return digest.hexdigest()[:16]
 
 
 def _is_pseudonymised_account_ref(account_ref: str) -> bool:
@@ -179,15 +204,19 @@ def classify_exclusion(pincode: str, geography: pd.DataFrame) -> str | None:
 def _classify_account_exclusion(
     row: pd.Series,
     geography_lookup: dict,
+    duplicate_accounts: frozenset = frozenset(),
 ) -> str | None:
     """Apply the documented R1 priority in one shared function.
 
     Priority:
     1. negative balance
     2. missing or non-numeric balance
-    3. missing branch ID
-    4. missing agri sector
-    5. geography mapping
+    3. missing account number
+    4. duplicate account number (every row of a repeated number is excluded,
+       matching the R2 rule)
+    5. missing branch ID
+    6. missing agri sector
+    7. geography mapping
     """
     balance_text = str(row.get("balance outstanding", "")).strip()
     if balance_text:
@@ -203,6 +232,12 @@ def _classify_account_exclusion(
         int(balance_text)
     except (TypeError, ValueError):
         return EXCLUDE_MISSING_BALANCE
+
+    account_number = str(row.get("account number", "")).strip()
+    if not account_number:
+        return EXCLUDE_MISSING_ACCOUNT
+    if account_number in duplicate_accounts:
+        return EXCLUDE_DUPLICATE_ACCOUNT
 
     if not str(row.get("branch ID", "")).strip():
         return EXCLUDE_MISSING_BRANCH
@@ -269,6 +304,10 @@ def aggregate_exposure(
 
     portfolio_rows = len(portfolio)
 
+    account_numbers = portfolio["account number"].str.strip() if "account number" in portfolio.columns else pd.Series(dtype=str)
+    account_counts = account_numbers[account_numbers != ""].value_counts()
+    duplicate_accounts = frozenset(account_counts[account_counts > 1].index)
+
     # ------------------------------------------------------------------
     # Build lookup tables from geography master
     # ------------------------------------------------------------------
@@ -307,7 +346,7 @@ def aggregate_exposure(
         if balance is not None:
             source_balance_total += balance
 
-        reason = _classify_account_exclusion(row, geography_lookup)
+        reason = _classify_account_exclusion(row, geography_lookup, duplicate_accounts)
         if reason is not None:
             exclusion_reasons.append(reason)
             excluded_exposure_by_reason[reason] = (
@@ -496,7 +535,7 @@ def aggregate_exposure(
         pincode = str(row.get("pincode", "")).strip()
         account_number = str(row.get("account number", "")).strip()
         account_ref = _pseudonymise_account(account_number)
-        reason = _classify_account_exclusion(row, geography_lookup)
+        reason = _classify_account_exclusion(row, geography_lookup, duplicate_accounts)
         if reason is not None:
             exclusion_entries.append(
                 {"pincode": pincode, "account_ref": account_ref, "exclusion_reason": reason}
@@ -598,7 +637,6 @@ def _generate_insurance_sidecar(
                 "crop_insurance_available": crop_insurance,
                 "insurance_start_date": start_date,
                 "insurance_end_date": end_date,
-                "insurance_data_source": "real",
             }
         )
 
@@ -853,6 +891,8 @@ def run_insurance_classification(
     window: int = IRULE_30DAY_WINDOW,
     seed: int = 73,
     sidecar_input: str | Path | pd.DataFrame | None = None,
+    portfolio_insurance_source: str = "synthetic",
+    allow_synthetic_sidecar: bool = False,
 ) -> dict:
     """Run the R2 insurance classification pipeline.
 
@@ -866,6 +906,14 @@ def run_insurance_classification(
         sidecar must contain pseudonymous account_ref and insurance fields.
         When omitted, portfolio insurance columns take precedence over
         deterministic synthetic generation.
+    portfolio_insurance_source: provenance of the insurance columns in the
+        portfolio, either ``"real"`` or ``"synthetic"``. It must be declared
+        by the caller; it defaults to ``"synthetic"`` because every portfolio
+        in this repository is synthetic.
+    allow_synthetic_sidecar: must be True before the pipeline generates
+        random insurance records for a portfolio that has no insurance
+        columns and no sidecar. Without it the run is refused, so invented
+        coverage cannot reach the risk layer by default.
 
     Returns
     -------
@@ -889,6 +937,8 @@ def run_insurance_classification(
     # Use an independently supplied sidecar when present; otherwise preserve
     # the existing portfolio-column and synthetic generation behavior.
     # ------------------------------------------------------------------
+    if portfolio_insurance_source not in {"real", "synthetic"}:
+        raise ValueError("portfolio_insurance_source must be 'real' or 'synthetic'")
     has_independent_sidecar = sidecar_input is not None
     invalid_sidecar_ref_indices = set()
     if has_independent_sidecar:
@@ -947,7 +997,14 @@ def run_insurance_classification(
     elif "crop_insurance_available" in portfolio.columns:
         # Portfolio contains insurance columns — use the real sidecar generator
         sidecar = _generate_insurance_sidecar(portfolio)
+        sidecar["insurance_data_source"] = portfolio_insurance_source
     else:
+        if not allow_synthetic_sidecar:
+            raise ValueError(
+                "portfolio has no insurance columns and no sidecar_input was given; "
+                "pass allow_synthetic_sidecar=True to generate synthetic insurance "
+                "records for development and testing"
+            )
         # No insurance columns in the portfolio — use the deterministic
         # synthetic sidecar generator for demonstration/testing purposes.
         # This ensures the classification pipeline produces meaningful

@@ -25,7 +25,9 @@ def _run_real(tmp_path: Path, rows):
     portfolio_path = tmp_path / "portfolio.csv"
     portfolio.to_csv(portfolio_path, index=False)
     output_dir = tmp_path / "out"
-    result = run_insurance_classification(portfolio_path, output_dir)
+    result = run_insurance_classification(
+        portfolio_path, output_dir, portfolio_insurance_source="real"
+    )
     classified = pd.read_csv(output_dir / "insurance_classification_v1.csv")
     invalid = pd.read_csv(output_dir / "insurance_validation_report_v1.csv")
     return result, classified, invalid
@@ -173,7 +175,9 @@ def test_synthetic_pipeline_rejects_blank_or_invalid_reporting_dates_without_fal
     portfolio_path = tmp_path / "portfolio.csv"
     portfolio.to_csv(portfolio_path, index=False)
 
-    result = run_insurance_classification(portfolio_path, tmp_path / "out", seed=73)
+    result = run_insurance_classification(
+        portfolio_path, tmp_path / "out", seed=73, allow_synthetic_sidecar=True
+    )
     invalid = pd.read_csv(tmp_path / "out" / "insurance_validation_report_v1.csv")
 
     assert result["invalid_rows"] == 2
@@ -399,8 +403,12 @@ def test_synthetic_generation_labels_output_and_is_fixed_seed(tmp_path):
     portfolio.to_csv(portfolio_path, index=False)
     first_dir = tmp_path / "first"
     second_dir = tmp_path / "second"
-    first = run_insurance_classification(portfolio_path, first_dir, seed=73)
-    second = run_insurance_classification(portfolio_path, second_dir, seed=73)
+    first = run_insurance_classification(
+        portfolio_path, first_dir, seed=73, allow_synthetic_sidecar=True
+    )
+    second = run_insurance_classification(
+        portfolio_path, second_dir, seed=73, allow_synthetic_sidecar=True
+    )
 
     first_output = pd.read_csv(first_dir / "insurance_classification_v1.csv")
     second_output = pd.read_csv(second_dir / "insurance_classification_v1.csv")
@@ -870,7 +878,9 @@ def test_duplicate_portfolio_account_numbers_in_synthetic_sidecar_are_invalid(tm
     ])
     portfolio_path = tmp_path / "portfolio.csv"
     portfolio.to_csv(portfolio_path, index=False)
-    result = run_insurance_classification(portfolio_path, tmp_path / "out")
+    result = run_insurance_classification(
+        portfolio_path, tmp_path / "out", allow_synthetic_sidecar=True
+    )
 
     assert result["duplicate_sidecar_account_refs"] == []
     assert result["duplicate_portfolio_account_refs"] == [_pseudonymise_account("A1")]
@@ -972,3 +982,57 @@ def test_independent_sidecar_rejects_invalid_provenance(tmp_path):
             tmp_path / "out",
             sidecar_input=sidecar,
         )
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: provenance, synthetic opt-in, keyed pseudonyms
+# ---------------------------------------------------------------------------
+
+def _write_portfolio(tmp_path: Path, rows) -> Path:
+    portfolio_path = tmp_path / "portfolio.csv"
+    pd.DataFrame(rows).to_csv(portfolio_path, index=False)
+    return portfolio_path
+
+
+def test_portfolio_insurance_columns_default_to_synthetic_provenance(tmp_path):
+    portfolio_path = _write_portfolio(tmp_path, [{
+        "account number": "A1",
+        "reporting_date": "2026-10-31",
+        "crop_insurance_available": "Y",
+        "insurance_start_date": "2026-01-01",
+        "insurance_end_date": "2026-12-31",
+    }])
+    run_insurance_classification(portfolio_path, tmp_path / "out")
+    classified = pd.read_csv(tmp_path / "out" / "insurance_classification_v1.csv")
+    assert classified["insurance_data_source"].tolist() == ["synthetic"]
+
+
+def test_portfolio_insurance_source_must_be_declared_real_or_synthetic(tmp_path):
+    portfolio_path = _write_portfolio(tmp_path, [{"account number": "A1", "reporting_date": "2026-10-31"}])
+    with pytest.raises(ValueError, match="portfolio_insurance_source"):
+        run_insurance_classification(portfolio_path, tmp_path / "out", portfolio_insurance_source="unknown")
+
+
+def test_synthetic_insurance_generation_is_refused_without_explicit_opt_in(tmp_path):
+    portfolio_path = _write_portfolio(tmp_path, [{"account number": "A1", "reporting_date": "2026-10-31"}])
+    with pytest.raises(ValueError, match="allow_synthetic_sidecar"):
+        run_insurance_classification(portfolio_path, tmp_path / "out")
+    assert not (tmp_path / "out").exists() or not any((tmp_path / "out").iterdir())
+
+
+def test_pseudonym_requires_secret_key(monkeypatch):
+    monkeypatch.delenv("QWRF_PSEUDONYM_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="QWRF_PSEUDONYM_KEY"):
+        _pseudonymise_account("A1")
+    monkeypatch.setenv("QWRF_PSEUDONYM_KEY", "too-short")
+    with pytest.raises(RuntimeError, match="QWRF_PSEUDONYM_KEY"):
+        _pseudonymise_account("A1")
+    assert _pseudonymise_account("") == ""
+
+
+def test_pseudonym_is_keyed_not_plain_sha256(monkeypatch):
+    import hashlib
+    ref = _pseudonymise_account("10671078828")
+    assert ref != hashlib.sha256(b"10671078828").hexdigest()[:16]
+    monkeypatch.setenv("QWRF_PSEUDONYM_KEY", "a-different-secret-key-value")
+    assert _pseudonymise_account("10671078828") != ref

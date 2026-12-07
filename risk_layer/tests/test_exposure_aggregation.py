@@ -8,6 +8,8 @@ from risk_layer.exposure_aggregation import (
     EXCLUDE_AMBIGUOUS_DISTRICT,
     EXCLUDE_AMBIGUOUS_STATE,
     EXCLUDE_MISSING_BALANCE,
+    EXCLUDE_DUPLICATE_ACCOUNT,
+    EXCLUDE_MISSING_ACCOUNT,
     EXCLUDE_MISSING_BRANCH,
     EXCLUDE_MISSING_SECTOR,
     EXCLUDE_NEGATIVE_BALANCE,
@@ -493,3 +495,38 @@ def test_canonical_pseudonym_trims_whitespace():
     assert reference == _pseudonymise_account("10671078828")
     assert _pseudonymise_account("") == ""
     assert _pseudonymise_account(None) == ""
+
+
+def test_missing_account_number_is_excluded_not_counted(tmp_path):
+    portfolio = _basic_portfolio([
+        {"pincode": "110001", "branch ID": "BR101", "agri sector": "Horticulture", "balance outstanding": "1000"},
+        {"account number": "", "pincode": "110001", "branch ID": "BR101", "agri sector": "Horticulture", "balance outstanding": "700"},
+    ])
+    portfolio_path, geography_path = _write_inputs(tmp_path, portfolio, _basic_geography(("110001",)))
+    result = aggregate_exposure(portfolio_path, geography_path, tmp_path / "out")
+    agg = pd.read_csv(tmp_path / "out" / "exposure_by_district_sector_branch_v1.csv")
+    assert int(agg["account_count"].sum()) == 1
+    assert int(agg["exposure_balance_outstanding"].sum()) == 1000
+    assert result["excluded_exposure_by_reason"] == {EXCLUDE_MISSING_ACCOUNT: 700}
+    assert result["reconciliation_status"] == "pass"
+
+
+def test_duplicate_account_number_excludes_every_copy_like_r2(tmp_path):
+    rows = [
+        {"pincode": "110001", "branch ID": "BR101", "agri sector": "Horticulture", "balance outstanding": "1000"},
+        {"pincode": "110001", "branch ID": "BR101", "agri sector": "Horticulture", "balance outstanding": "400"},
+        {"pincode": "110001", "branch ID": "BR102", "agri sector": "Crop Production", "balance outstanding": "250"},
+    ]
+    rows[0]["account number"] = "DUP1"
+    rows[1]["account number"] = "DUP1"
+    rows[2]["account number"] = "UNIQUE"
+    portfolio = _basic_portfolio(rows)
+    portfolio_path, geography_path = _write_inputs(tmp_path, portfolio, _basic_geography(("110001",)))
+    result = aggregate_exposure(portfolio_path, geography_path, tmp_path / "out")
+    agg = pd.read_csv(tmp_path / "out" / "exposure_by_district_sector_branch_v1.csv")
+    assert int(agg["account_count"].sum()) == 1
+    assert int(agg["exposure_balance_outstanding"].sum()) == 250
+    assert result["excluded_exposure_by_reason"] == {EXCLUDE_DUPLICATE_ACCOUNT: 1400}
+    assert result["reconciliation_status"] == "pass"
+    excl = pd.read_csv(tmp_path / "out" / "exclusion_report_v1.csv")
+    assert excl["exclusion_reason"].tolist() == [EXCLUDE_DUPLICATE_ACCOUNT, EXCLUDE_DUPLICATE_ACCOUNT]

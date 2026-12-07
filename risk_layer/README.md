@@ -16,7 +16,7 @@ This is **synthetic portfolio analysis** and is **not validated against real PNB
   - `balance outstanding` — exposure measure in rupees (integer, **not** `sanction amount`)
   - `branch ID` — e.g. `BR101`
   - `agri sector` — e.g. `Horticulture`, `Farm Mechanization`, `Crop Production`, `Non-Agri`, `Irrigation`
-  - `account number` — used for deterministic pseudonymisation (SHA-256, first 16 hex chars)
+  - `account number` — used for keyed pseudonymisation (HMAC-SHA256, first 16 hex chars; see below)
   - `customer ID`, `customer name`, `borrowers address` — **excluded from all outputs** (PII)
 
 ### Geography Master (`geography_master_v1.csv`)
@@ -54,6 +54,8 @@ Accounts are screened in the following order. Accounts failing any check are exc
 | Negative balance | `balance outstanding < 0` | `negative_balance` |
 | Missing balance (empty) | `balance outstanding` is blank | `missing_balance` |
 | Non-numeric balance | `balance outstanding` cannot be parsed as integer | `missing_balance` |
+| Missing account number | `account number` is blank | `missing_account_number` |
+| Duplicate account number | `account number` appears on more than one portfolio row; every copy is excluded, matching the R2 rule | `duplicate_account_number` |
 | Missing branch ID | `branch ID` field is blank/empty | `missing_branch` |
 | Missing agri sector | `agri sector` field is blank/empty | `missing_sector` |
 | Unmapped pincode | Pincode not present in geography master | `outside_project_scope` |
@@ -61,15 +63,19 @@ Accounts are screened in the following order. Accounts failing any check are exc
 | Ambiguous state | `mapping_status == ambiguous_state` | `ambiguous_state` |
 | Duplicate/conflicting pincode | Same pincode maps to >1 district_code in geography master | `ambiguous_district` |
 
+The priority order is: negative balance, missing balance, missing account number, duplicate account number, missing branch, missing sector, then geography.
+
 > **Note**: Zero (`0`) balance is treated as valid and included in exposure totals. Only strictly negative values are excluded.
 
 ## Account Reference Pseudonymisation
 
-- Each account's `account number` is hashed using **SHA-256**
+- Each account's `account number` is hashed using **HMAC-SHA256** with a secret key
 - The output is the **first 16 hexadecimal characters** of the digest
-- The hash is deterministic: the same account number always produces the same reference
+- The key is read from the environment variable `QWRF_PSEUDONYM_KEY` (at least 16 bytes). It is never stored in the repository. If the variable is unset or too short, pseudonymisation raises an error and nothing is written
+- The reference is deterministic for a given key: the same account number and key always produce the same reference. Changing the key changes every reference, so keep the key fixed for the life of a dataset and store it in the approved secret store
+- An unkeyed hash is not used, because account numbers can be recovered by hashing candidate numbers
 - Original account numbers, customer IDs, names, and addresses **never appear** in any output CSV
-- These references are pseudonyms, not anonymization or encryption; predictable account numbers may be guessable
+- These references are pseudonyms, not anonymisation or encryption. Anyone holding the key can recompute them, so the key must be access-controlled
 
 ## Generated Output Files
 
@@ -101,7 +107,7 @@ All CSVs are written to the directory supplied through the required `output_dir`
 
 - One row per excluded account
 - Columns: `pincode`, `account_ref`, `exclusion_reason`
-- `account_ref` is the SHA-256 first‑16‑hex pseudonym (not the original account number)
+- `account_ref` is the keyed HMAC-SHA256 first‑16‑hex pseudonym (not the original account number)
 - No PII columns (no customer name, ID, or address)
 
 ## How to Run
@@ -148,17 +154,26 @@ print(result)
 
 The sidecar must contain `account_ref`, `crop_insurance_available`,
 `insurance_start_date`, and `insurance_end_date` columns. `account_ref` must be
-the same trimmed-account SHA-256 first-16-hex pseudonym used in the outputs.
+the same keyed (HMAC-SHA256, `QWRF_PSEUDONYM_KEY`) first-16-hex pseudonym used in the outputs.
 References that do not match the canonical 16-character lowercase hexadecimal
 format are rejected and reported as `invalid_account_ref` without echoing the
 submitted value.
 `insurance_data_source` is optional and defaults to `real`. A supplied
 independent sidecar takes precedence over insurance columns in the portfolio.
+The caller asserts the provenance of a supplied sidecar, so set
+`insurance_data_source` in the sidecar to `synthetic` when it is synthetic.
 For an already-loaded DataFrame, pass that object to `sidecar_input` instead
 of the CSV path.
 
+If the portfolio has `crop_insurance_available` columns and no sidecar is given,
+those columns are used. Their provenance must be declared with
+`portfolio_insurance_source="real"` or `"synthetic"`; the default is
+`"synthetic"` because every portfolio in this repository is synthetic.
+
 To run the synthetic demonstration instead, omit `sidecar_input` and use a
-portfolio without a `crop_insurance_available` column. Synthetic records are
+portfolio without a `crop_insurance_available` column. This path is refused
+unless you pass `allow_synthetic_sidecar=True`, so invented coverage cannot
+reach the risk layer by default. Synthetic records are
 labelled `insurance_data_source="synthetic"` and generated deterministically
 using `seed`; each record's dates are relative to that account's valid
 `reporting_date`. The seed must be an integer from `0` through
