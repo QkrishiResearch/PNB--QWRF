@@ -13,3 +13,7 @@ __pycache__/
 __pycache__/
 .pytest_cache/
 *.py[cod]
+
+# Issue 73 generated demonstration outputs
+/risk_layer/outputs/
+/risk_layer_test_output/
