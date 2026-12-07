@@ -1,0 +1,6 @@
+true_class,pred_Standard,pred_SMA 0,pred_SMA 1,pred_SMA 2,pred_NPA,row_total,recall
+Standard,249,27,13,7,2,298,0.8356
+SMA 0,101,24,27,24,22,198,0.1212
+SMA 1,66,26,19,14,55,180,0.1056
+SMA 2,43,30,9,16,62,160,0.1
+NPA,19,24,19,9,89,160,0.5562

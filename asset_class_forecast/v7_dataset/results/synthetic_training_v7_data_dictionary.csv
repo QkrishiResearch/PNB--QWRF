@@ -1,0 +1,46 @@
+column,role,description
+split,split,"train or test (out-of-time: 2015-2017 train, 2018-2019 test)."
+snapshot_year,feature,Reporting year of the snapshot.
+reporting_date,feature_raw_date,Snapshot reporting date.
+zone,feature,Administrative zone.
+circle,feature,Administrative circle.
+branch ID,identifier_exclude,Branch identifier.
+branch name,identifier_exclude,Branch name.
+customer ID,identifier_exclude,Synthetic customer id.
+customer name,identifier_exclude,Synthetic customer name.
+borrowers address,identifier_exclude,Synthetic address.
+pincode,geo_id,Mapped district pincode.
+account number,identifier_exclude,Synthetic account number.
+account open date,feature_raw_date,Account opening date (2015-2019).
+facility type,feature,Facility type (Kisan Credit Card).
+scheme code,feature,Scheme code (KCC02).
+agri sector,feature,Crop Production (100% of v7 accounts).
+sanction amount,feature,Sanctioned amount (INR).
+rate of interest,feature,Interest rate (%).
+balance outstanding,feature,Outstanding balance (INR).
+loan_age_days,feature,Days from account open date to reporting date.
+district_code,feature,Official AP district code (502-523).
+district_name,feature,Official district name.
+climate_zone,feature,District climate cluster (similarity group).
+wx_kharif__rain_sum_z,feature,Zero-test-leakage anomaly z-score for kharif__rain_sum: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+wx_kharif__longest_dry_z,feature,Zero-test-leakage anomaly z-score for kharif__longest_dry: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+wx_kharif__max_5day_rain_z,feature,Zero-test-leakage anomaly z-score for kharif__max_5day_rain: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+wx_kharif__tmax_mean_z,feature,Zero-test-leakage anomaly z-score for kharif__tmax_mean: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+wx_kharif__tmin_mean_z,feature,Zero-test-leakage anomaly z-score for kharif__tmin_mean: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+wx_kharif__hot_days_z,feature,Zero-test-leakage anomaly z-score for kharif__hot_days: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+wx_ne__tmax_mean_z,feature,Zero-test-leakage anomaly z-score for ne__tmax_mean: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+wx_ne__hot_days_z,feature,Zero-test-leakage anomaly z-score for ne__hot_days: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+wx_annual_crop__rain_sum_z,feature,Zero-test-leakage anomaly z-score for annual_crop__rain_sum: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+wx_annual_crop__rainy_days_z,feature,Zero-test-leakage anomaly z-score for annual_crop__rainy_days: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+wx_annual_crop__tmax_mean_z,feature,Zero-test-leakage anomaly z-score for annual_crop__tmax_mean: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+wx_annual_crop__tmin_mean_z,feature,Zero-test-leakage anomaly z-score for annual_crop__tmin_mean: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+crop,feature,Top-4 area-weighted crop for that district (2015-17 reference).
+yield_anomaly_zscore,feature,Zero-test-leakage yield anomaly z-score: train-only LOYO (2015-17) / prior-year (<T) test (2018-19); not imputed.
+yield_anomaly_status,feature,Yield anomaly calculation status.
+crop_insurance_available,feature,Y or N.
+insurance_start_date,feature_raw_date,Policy start date (blank when N).
+insurance_end_date,feature_raw_date,Policy expiry date (blank when N).
+days_past_due,leakage_exclude,Target-derived DPD; exclude from predictors.
+overdue amount,leakage_exclude,Target-derived overdue amount; exclude from predictors.
+asset class,target,"Standard, SMA 0, SMA 1, SMA 2, NPA."
+npa_flag,target_binary,1 if NPA else 0.
