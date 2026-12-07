@@ -1,0 +1,14 @@
+district_code,district_name,mapped_event_count,inside_event_count,near_event_count,minimum_track_distance_km,maximum_observed_wind_kt,missing_wind_event_count,cyclone_exposure_eligible,exposure_interpretation
+502,ANANTAPURAMU,0,0,0,,,0,False,no_mapped_event_under_issue_46_rule
+503,CHITTOOR,10,1,9,0.0,70.0,0,True,mapped_track_proximity_not_crop_damage
+504,YSR,6,0,6,5.4,55.0,0,True,mapped_track_proximity_not_crop_damage
+505,EAST GODAVARI,14,2,12,0.0,100.0,1,True,mapped_track_proximity_not_crop_damage
+506,GUNTUR,12,3,9,0.0,90.0,1,True,mapped_track_proximity_not_crop_damage
+510,KRISHNA,13,3,10,0.0,90.0,0,True,mapped_track_proximity_not_crop_damage
+511,KURNOOL,2,0,2,74.3,57.0,0,True,mapped_track_proximity_not_crop_damage
+515,SPR NELLORE,12,1,11,0.0,127.0,0,True,mapped_track_proximity_not_crop_damage
+517,PRAKASAM,9,1,8,0.0,102.0,0,True,mapped_track_proximity_not_crop_damage
+519,SRIKAKULAM,13,3,10,0.0,115.0,1,True,mapped_track_proximity_not_crop_damage
+520,VISAKHAPATNAM,9,2,7,0.0,100.0,0,True,mapped_track_proximity_not_crop_damage
+521,VIZIANAGARAM,9,2,7,0.0,100.0,0,True,mapped_track_proximity_not_crop_damage
+523,WEST GODAVARI,13,3,10,0.0,90.0,0,True,mapped_track_proximity_not_crop_damage

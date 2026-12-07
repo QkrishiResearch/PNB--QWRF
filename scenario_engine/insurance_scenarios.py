@@ -1,0 +1,215 @@
+﻿"""C3 insurance scenarios based on the existing R2 classification.
+
+No actual claim amounts, payout rates, or processing-time observations
+are available in R2. Payout and delay outcomes are therefore represented
+as explicitly uncalibrated scenario parameters.
+"""
+
+from pathlib import Path
+
+import pandas as pd
+
+
+REQUIRED_COLUMNS = {
+    "crop_insurance_available",
+    "insurance_status",
+    "insurance_30day_window_applied",
+    "insurance_data_source",
+}
+
+VALID_STATUSES = {
+    "insured_active",
+    "expiring_within_30_days",
+    "expired",
+    "pending",
+    "uninsured",
+}
+
+# These are design labels, not measured payout or delay probabilities.
+INSURANCE_SCENARIOS = [
+    {
+        "scenario_id": "C3_ACTIVE_NORMAL",
+        "coverage_group": "active",
+        "payout_treatment": "coverage_indicated_claim_not_verified",
+        "delay_days": 0,
+        "exclusion_treatment": "no_status_based_exclusion",
+        "weight": 0.25,
+        "assumption_type": "experimental_design_parameter",
+    },
+    {
+        "scenario_id": "C3_EXPIRING_DELAY",
+        "coverage_group": "expiring",
+        "payout_treatment": "coverage_requires_claim_verification",
+        "delay_days": 30,
+        "exclusion_treatment": "review_expiring_coverage",
+        "weight": 0.25,
+        "assumption_type": "experimental_design_parameter",
+    },
+    {
+        "scenario_id": "C3_PENDING_REVIEW",
+        "coverage_group": "pending",
+        "payout_treatment": "coverage_not_yet_active",
+        "delay_days": 60,
+        "exclusion_treatment": "pending_coverage_review",
+        "weight": 0.25,
+        "assumption_type": "experimental_design_parameter",
+    },
+    {
+        "scenario_id": "C3_NO_ACTIVE_COVERAGE",
+        "coverage_group": "no_active_coverage",
+        "payout_treatment": "no_payout_assumed",
+        "delay_days": None,
+        "exclusion_treatment": "no_active_coverage",
+        "weight": 0.25,
+        "assumption_type": "experimental_design_parameter",
+    },
+]
+
+
+def validate_insurance_data(data: pd.DataFrame) -> pd.DataFrame:
+    """Validate R2 classification data without exposing account identifiers."""
+
+    missing = REQUIRED_COLUMNS - set(data.columns)
+
+    if missing:
+        raise ValueError(
+            f"Missing required insurance columns: {sorted(missing)}"
+        )
+
+    frame = data.copy()
+
+    if frame.empty:
+        raise ValueError("Insurance classification input is empty.")
+
+    if frame[list(REQUIRED_COLUMNS)].isna().any().any():
+        raise ValueError("Required insurance classification values are missing.")
+
+    invalid = set(frame["insurance_status"]) - VALID_STATUSES
+
+    if invalid:
+        raise ValueError(f"Unknown insurance statuses: {sorted(invalid)}")
+
+    if not frame["crop_insurance_available"].isin(["Y", "N"]).all():
+        raise ValueError("Insurance availability must be Y or N.")
+
+    if not frame["insurance_data_source"].isin(["real", "synthetic"]).all():
+        raise ValueError("Invalid insurance data provenance.")
+
+    return frame
+
+
+def classify_coverage(status: str) -> str:
+    """Map R2 status to a scenario coverage group."""
+
+    mapping = {
+        "insured_active": "active",
+        "expiring_within_30_days": "expiring",
+        "pending": "pending",
+        "expired": "no_active_coverage",
+        "uninsured": "no_active_coverage",
+    }
+
+    return mapping[status]
+
+
+def build_insurance_scenarios(
+    insurance_data: pd.DataFrame,
+) -> pd.DataFrame:
+    """Build aggregate C3 insurance scenarios without account-level output."""
+
+    frame = validate_insurance_data(insurance_data)
+
+    frame["coverage_group"] = frame["insurance_status"].map(
+        classify_coverage
+    )
+
+    source_counts = (
+        frame["insurance_data_source"]
+        .value_counts()
+        .to_dict()
+    )
+
+    total_records = len(frame)
+
+    rows = []
+
+    for scenario in INSURANCE_SCENARIOS:
+        group = scenario["coverage_group"]
+
+        eligible_count = int(
+            (frame["coverage_group"] == group).sum()
+        )
+
+        rows.append({
+            **scenario,
+            "eligible_record_count": eligible_count,
+            "eligible_record_share": eligible_count / total_records,
+            "total_classified_records": total_records,
+            "synthetic_source_records": int(
+                source_counts.get("synthetic", 0)
+            ),
+            "real_source_records": int(
+                source_counts.get("real", 0)
+            ),
+            "payout_rate": None,
+            "payout_amount": None,
+            "delay_is_observed": False,
+            "payout_is_observed": False,
+        })
+
+    result = pd.DataFrame(rows)
+
+    if not abs(result["weight"].sum() - 1.0) < 1e-12:
+        raise AssertionError("C3 scenario design weights must sum to 1.")
+
+    return result
+
+
+def main():
+    root = Path(__file__).resolve().parent.parent
+
+    input_path = (
+        root
+        / "risk_layer"
+        / "outputs"
+        / "insurance_classification_v1.csv"
+    )
+
+    output_path = (
+        Path(__file__).resolve().parent
+        / "insurance_scenarios_c3_v1.csv"
+    )
+
+    insurance_data = pd.read_csv(input_path)
+
+    scenarios = build_insurance_scenarios(insurance_data)
+
+    scenarios.to_csv(output_path, index=False)
+
+    print("=" * 65)
+    print("C3 INSURANCE SCENARIO OUTPUT")
+    print("=" * 65)
+    print("Output:", output_path)
+    print("Scenarios:", len(scenarios))
+    print("Design weights:", scenarios["weight"].sum())
+    print("\nScenario summary:")
+    print(
+        scenarios[
+            [
+                "scenario_id",
+                "coverage_group",
+                "eligible_record_count",
+                "eligible_record_share",
+                "delay_days",
+                "weight",
+                "assumption_type",
+            ]
+        ].to_string(index=False)
+    )
+
+    print("\nNo account references exported.")
+    print("Payout amounts and rates remain unspecified.")
+
+
+if __name__ == "__main__":
+    main()
