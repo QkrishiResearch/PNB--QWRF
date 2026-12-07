@@ -16,8 +16,15 @@ canonical primary key: ['district_code', 'crop', 'year'].
 import argparse
 import json
 import os
+import sys
 import numpy as np
 import pandas as pd
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from forecast_validation.splitter import audit_prediction_splits
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(BASE_DIR)
@@ -76,7 +83,8 @@ def compute_production_forecast(
     predictions_df: pd.DataFrame,
     ml_dataset_df: pd.DataFrame,
     anomalies_df: pd.DataFrame,
-    area_proxy: str = "historical_area"
+    area_proxy: str = "historical_area",
+    area_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """
     Compute provisional production forecasts with area-and-yield uncertainty propagation.
@@ -103,15 +111,24 @@ def compute_production_forecast(
     # ---- Validate primary keys ----
     primary_key = ["district_code", "crop", "year"]
 
+    # Audit forward-chaining splits on the raw input before normalizing test_year -> year
+    audit_year_col = "test_year" if "test_year" in predictions_df.columns else "year"
+    audit_prediction_splits(predictions_df, "Issue_51_Input_Yield", year_col=audit_year_col, train_years_col="train_years")
+
     # The predictions file uses 'test_year'; ensure it's available as 'year' for joins
-    if "test_year" in predictions_df.columns and "year" not in predictions_df.columns:
-        predictions_df = predictions_df.rename(columns={"test_year": "year"})
+    if "test_year" in predictions_df.columns:
+        predictions_df = predictions_df.copy()
+        if "year" not in predictions_df.columns:
+            predictions_df = predictions_df.rename(columns={"test_year": "year"})
+        else:
+            predictions_df["year"] = predictions_df["test_year"]
     assert "year" in predictions_df.columns, "Predictions must have 'year' column (renamed from test_year)"
     assert "district_code" in predictions_df.columns, "Predictions must have 'district_code' column"
     assert "crop" in predictions_df.columns, "Predictions must have 'crop' column"
 
     # ---- Load area forecast data from Issue #49 ----
-    area_df = load_area_forecast()
+    if area_df is None:
+        area_df = load_area_forecast()
 
     # ---- Join 1: predictions with ML dataset (area + baseline_mean) ----
     # We need: area_1000_ha and baseline_mean_kg_per_ha from the ML dataset

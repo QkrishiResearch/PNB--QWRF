@@ -29,10 +29,15 @@ import argparse
 import json
 import os
 from pathlib import Path
+import sys
 
 os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["MKL_NUM_THREADS"] = "1"
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 import numpy as np
 import pandas as pd
@@ -45,7 +50,8 @@ from sklearn.model_selection import GridSearchCV, GroupKFold
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from xgboost import XGBRegressor
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+from forecast_validation.splitter import generate_folds, validate_folds
+
 DEFAULT_DATASET_PATH = REPO_ROOT / "ml_ready_dataset" / "ml_ready_dataset_v1.csv"
 DEFAULT_CALENDAR_PATH = REPO_ROOT / "crop_calendar" / "crop_calendar_v1.csv"
 DEFAULT_CONFIG_PATH = REPO_ROOT / "area_forecast" / "model_config.json"
@@ -280,7 +286,13 @@ def run_area_forecast(
     all_preds = []
     fold_metrics_rows = []
 
-    for f_info in config["validation"]["folds"]:
+    all_years = sorted(df["year"].unique().tolist())
+    years_with_targets = sorted(df[df["area_log_delta"].notna()]["year"].unique().tolist())
+    folds = generate_folds(config["validation"], years_with_targets, all_years)
+    min_train_rows = int(config["validation"].get("min_training_rows", 8))
+    validate_folds(folds, df[df["area_log_delta"].notna()], min_training_rows=min_train_rows, year_col="year")
+
+    for f_info in folds:
         fold_idx = int(f_info["fold"])
         train_years = [int(y) for y in f_info["train_years"]]
         test_year = int(f_info["test_year"])

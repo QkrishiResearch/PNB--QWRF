@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parent
 TEST_SUITES = [
     "address_expansion/tests",
     "financial_data_validation/tests",
+    "forecast_validation/tests",
     "ml_ready_dataset/tests",
     "synthetic_portfolio/tests",
     "synthetic_training_dataset/tests",

@@ -51,7 +51,10 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from xgboost import XGBRegressor
-from catboost import CatBoostRegressor
+try:
+    from catboost import CatBoostRegressor
+except ImportError:
+    CatBoostRegressor = None
 
 # Enforce deterministic thread environment
 os.environ["OMP_NUM_THREADS"] = "1"
@@ -162,29 +165,37 @@ def classify_performance(m_name: str, mae_diff: float, p_val: float, alpha: floa
 MODEL_NAMES = ["Ridge", "RandomForest", "XGBoost", "CatBoost"]
 
 
-def build_models(config):
+def build_models(config, active_models=None):
     """The four models with the settings in model_config.json (single definition used by the pipeline,
     the inner calibration folds and the experiments)."""
     m = config["models"]
-    return {
-        "Ridge": Ridge(alpha=m["Ridge"]["alpha"], fit_intercept=m["Ridge"]["fit_intercept"],
-                       random_state=m["Ridge"]["random_state"]),
-        "RandomForest": RandomForestRegressor(
+    wanted = list(active_models) if active_models is not None else list(MODEL_NAMES)
+    unknown = [name for name in wanted if name not in MODEL_NAMES]
+    if unknown:
+        raise ValueError(f"Unknown model(s) requested: {unknown}. Valid models: {list(MODEL_NAMES)}")
+    builders = {
+        "Ridge": lambda: Ridge(alpha=m["Ridge"]["alpha"], fit_intercept=m["Ridge"]["fit_intercept"],
+                               random_state=m["Ridge"]["random_state"]),
+        "RandomForest": lambda: RandomForestRegressor(
             n_estimators=m["RandomForest"]["n_estimators"], max_depth=m["RandomForest"]["max_depth"],
             min_samples_leaf=m["RandomForest"]["min_samples_leaf"], max_features=m["RandomForest"]["max_features"],
             n_jobs=m["RandomForest"]["n_jobs"], random_state=m["RandomForest"]["random_state"]),
-        "XGBoost": XGBRegressor(
+        "XGBoost": lambda: XGBRegressor(
             n_estimators=m["XGBoost"]["n_estimators"], max_depth=m["XGBoost"]["max_depth"],
             learning_rate=m["XGBoost"]["learning_rate"], reg_alpha=m["XGBoost"]["reg_alpha"],
             reg_lambda=m["XGBoost"]["reg_lambda"], subsample=m["XGBoost"]["subsample"],
             colsample_bytree=m["XGBoost"]["colsample_bytree"], n_jobs=m["XGBoost"]["n_jobs"],
             random_state=m["XGBoost"]["random_state"]),
-        "CatBoost": CatBoostRegressor(
+    }
+    if "CatBoost" in wanted:
+        if CatBoostRegressor is None:
+            raise ImportError("catboost is required when 'CatBoost' is in active_models")
+        builders["CatBoost"] = lambda: CatBoostRegressor(
             iterations=m["CatBoost"]["iterations"], depth=m["CatBoost"]["depth"],
             learning_rate=m["CatBoost"]["learning_rate"], l2_leaf_reg=m["CatBoost"]["l2_leaf_reg"],
             thread_count=m["CatBoost"]["thread_count"], random_seed=m["CatBoost"]["random_seed"],
-            verbose=m["CatBoost"]["verbose"], allow_writing_files=m["CatBoost"].get("allow_writing_files", False)),
-    }
+            verbose=m["CatBoost"]["verbose"], allow_writing_files=m["CatBoost"].get("allow_writing_files", False))
+    return {name: builders[name]() for name in wanted if name in builders}
 
 
 def conformal_quantile(scores, alpha=0.2):
@@ -210,17 +221,18 @@ def predict_model(name, tr, te, feats, config, target, s_tr, s_te):
         parts_tr.append(sc.fit_transform(tr[feats]))
         parts_te.append(sc.transform(te[feats]))
     X_tr, X_te = np.hstack(parts_tr), np.hstack(parts_te)
-    model = build_models(config)[name]
+    model = build_models(config, active_models=[name])[name]
     model.fit(X_tr, tr[target].values / s_tr)
     return model.predict(X_te) * s_te, model.predict(X_tr) * s_tr
 
 
-def oof_abs_residuals(df_train, available_features, config, target, scale_target=True):
+def oof_abs_residuals(df_train, available_features, config, target, scale_target=True, active_models=None):
     """Out-of-fold absolute residuals (kg/ha) for the baseline and every model, from leave-one-district-out
     cross-validation INSIDE the training rows only. Feature selection is repeated inside each inner fold.
     Returns {model name: array aligned with df_train's rows}."""
     fs = config["feature_selection"]
-    names = ["Climatology"] + MODEL_NAMES
+    m_list = list(active_models) if active_models is not None else list(MODEL_NAMES)
+    names = ["Climatology"] + m_list
     res = {m: np.full(len(df_train), np.nan) for m in names}
     pos = {ix: i for i, ix in enumerate(df_train.index)}
     for dist in sorted(df_train["district_code"].unique()):
@@ -294,8 +306,10 @@ def run_training_pipeline(
     dataset_path: str = "ml_ready_dataset/ml_ready_dataset_v1.csv",
     config_path: str = "yield_forecast/models/model_config.json",
     results_dir: str = "yield_forecast/results",
-    scale_target: bool = None
+    scale_target: bool = None,
+    active_models: list = None,
 ):
+    selected_models = list(active_models) if active_models is not None else list(MODEL_NAMES)
     print("=" * 70)
     print("Issue #50: Executing ML Yield-Anomaly Response Estimation Pipeline")
     print("=" * 70)
@@ -436,7 +450,7 @@ def run_training_pipeline(
                            if use_oof else "uncalibrated_in_sample_exploratory")
         s_crop_train = df_train["crop"].map(crop_scale).fillna(global_std).values
         s_crop_test = df_test["crop"].map(crop_scale).fillna(global_std).values
-        oof = oof_abs_residuals(df_train, available_weather, config, target_col, scale_target) if use_oof else None
+        oof = oof_abs_residuals(df_train, available_weather, config, target_col, scale_target, active_models=selected_models) if use_oof else None
         print(f"Prediction intervals: {interval_status}")
         train_base_preds = baseline.predict(df_train)
         lo, hi, lo_in, hi_in, n_cal = make_intervals("Climatology", base_preds, train_base_preds, y_train, oof,
@@ -480,7 +494,7 @@ def run_training_pipeline(
         pi_evaluations.append(pi_eval_row(fold_idx, test_year, "Climatology", interval_status, confidence_level,
                                           lo, hi, lo_in, hi_in, y_test_true, s_crop_test, n_cal))
 
-        model_instances = build_models(config)
+        model_instances = build_models(config, active_models=selected_models)
 
         for m_name, model in model_instances.items():
             # Fit on the (optionally per-crop scaled) target; convert predictions back to kg/ha.
@@ -571,7 +585,7 @@ def run_training_pipeline(
     base_scaled = base_sub["scaled_abs_error"].values
     base_crop_scaled = base_sub.groupby("crop")["scaled_abs_error"].mean()
 
-    for m_name in ["Climatology", "Ridge", "RandomForest", "XGBoost", "CatBoost"]:
+    for m_name in ["Climatology"] + selected_models:
         m_preds = df_preds[df_preds["model"] == m_name].sort_values(key).reset_index(drop=True)
         assert (m_preds[key].values == base_sub[key].values).all(), "Observation mismatch across models"
         y_act = m_preds["actual_yield_anomaly"].values
@@ -643,7 +657,7 @@ def run_training_pipeline(
     key = ["fold", "district_code", "crop"]
     base_all = df_preds[df_preds["model"] == "Climatology"].set_index(key)
     for crop_name in crops:
-        for m_name in ["Climatology", "Ridge", "RandomForest", "XGBoost", "CatBoost"]:
+        for m_name in ["Climatology"] + selected_models:
             m_crop = df_preds[(df_preds["crop"] == crop_name) & (df_preds["model"] == m_name)]
             if len(m_crop) == 0:
                 continue
