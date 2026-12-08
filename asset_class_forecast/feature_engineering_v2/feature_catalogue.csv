@@ -24,12 +24,9 @@ account open date,EXCLUDED,raw date: loan_age_days already given
 insurance_start_date,EXCLUDED,raw date: used only to derive features
 insurance_end_date,EXCLUDED,raw date: used only to derive features
 sanction amount,SELECTED (tree & linear),block loan_raw
-balance outstanding,"candidate, not adopted",block loan_raw
 rate of interest,SELECTED (tree & linear),block loan_raw
 loan_age_days,SELECTED (tree & linear),block loan_raw
 log_sanction,SELECTED (linear only: log_sanction),block loan_eng
-log_balance,"candidate, not adopted",block loan_eng
-utilisation,"candidate, not adopted",block loan_eng
 insured,SELECTED (tree & linear),block ins_raw
 ins_active,SELECTED (tree & linear),block ins_eng
 ins_expired,SELECTED (tree & linear),block ins_eng

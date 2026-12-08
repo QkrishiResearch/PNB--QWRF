@@ -1,5 +1,7 @@
 # Issue #72 — Feature Engineering Tracking (`v1` vs. `v2` on `v6` Dataset)
 
+> **Update:** this document describes the feature-engineering design as first run on the v6 dataset. The pipeline now runs both versions on **v7** (`run_all.py`), and `balance outstanding` with its derivatives (`log_balance`, `utilisation`) is excluded by rule instead of being left to redundancy pruning. Feature counts and tables below are from the v6 run; see `feature_engineering_v*/tables/` and the benchmark report for current results.
+
 Both feature engineering iterations operate strictly on **`v6`** (`2015–2017` train = `10,004` rows; `2018–2019` test = `996` rows), fitting all scalers, encoders, redundancy drops, and selection probes on **`TRAIN` years only**. `v1` is preserved untouched in `issue_72/feature_engineering_v1/`.
 
 ---

@@ -1,5 +1,4 @@
 feature_a,feature_b,spearman
-rain_deficit_kharif,crop_win_rain_z,-0.9402997658354323
-sanction amount,balance outstanding,0.9223356918180412
-heat_idx_kharif,crop_win_tmax_z,0.7842024065344272
+rain_deficit_kharif,crop_win_rain_z,-0.9534877684410632
+heat_idx_kharif,ne_heat_idx,-0.7312055818805244
 ins_expired,ins_days_to_expiry,-0.7156132327449307

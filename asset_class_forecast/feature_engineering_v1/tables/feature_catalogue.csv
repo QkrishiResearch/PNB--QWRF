@@ -23,13 +23,11 @@ reporting_date,EXCLUDED,raw date: used only to derive features
 account open date,EXCLUDED,raw date: loan_age_days already given
 insurance_start_date,EXCLUDED,raw date: used only to derive features
 insurance_end_date,EXCLUDED,raw date: used only to derive features
+balance outstanding,EXCLUDED,"state at the reporting date; excluded by the Issue #72 feature rule (see FORBIDDEN_COLS in the tests), with its derivatives log_balance and utilisation, not left to redundancy pruning"
 sanction amount,SELECTED,block loan_raw
-balance outstanding,"candidate, not adopted",block loan_raw
 rate of interest,SELECTED,block loan_raw
 loan_age_days,SELECTED,block loan_raw
 log_sanction,"candidate, not adopted",block loan_eng
-log_balance,"candidate, not adopted",block loan_eng
-utilisation,"candidate, not adopted",block loan_eng
 loan_age_years,"candidate, not adopted",block loan_eng
 insured,SELECTED,block ins_raw
 ins_active,SELECTED,block ins_eng
@@ -50,12 +48,12 @@ wx_annual_crop__rain_sum_z,"candidate, not adopted",block wx_raw
 wx_annual_crop__rainy_days_z,"candidate, not adopted",block wx_raw
 wx_annual_crop__tmax_mean_z,"candidate, not adopted",block wx_raw
 wx_annual_crop__tmin_mean_z,"candidate, not adopted",block wx_raw
-heat_idx_kharif,SELECTED,block wx_comp
-rain_deficit_kharif,SELECTED,block wx_comp
-wet_extreme_kharif,SELECTED,block wx_comp
-ne_heat_idx,SELECTED,block wx_comp
-crop_win_rain_z,SELECTED,block wx_comp
-crop_win_tmax_z,SELECTED,block wx_comp
+heat_idx_kharif,"candidate, not adopted",block wx_comp
+rain_deficit_kharif,"candidate, not adopted",block wx_comp
+wet_extreme_kharif,"candidate, not adopted",block wx_comp
+ne_heat_idx,"candidate, not adopted",block wx_comp
+crop_win_rain_z,"candidate, not adopted",block wx_comp
+crop_win_tmax_z,"candidate, not adopted",block wx_comp
 climate_zone,SELECTED,block geo
 circle,SELECTED,block geo
 crop,SELECTED,block crop_raw

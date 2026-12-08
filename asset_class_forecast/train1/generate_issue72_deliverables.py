@@ -20,7 +20,7 @@ from sklearn.metrics import confusion_matrix
 THIS_DIR = Path(__file__).resolve().parent
 ISSUE_DIR = THIS_DIR.parent
 RESULTS_DIR = THIS_DIR / "results"
-TEST_DATA_PATH = ISSUE_DIR / "v6_dataset" / "results" / "synthetic_training_v6_test.csv"
+TEST_DATA_PATH = ISSUE_DIR / "v7_dataset" / "results" / "synthetic_training_v7_test.csv"
 
 ORDER_5 = ["Standard", "SMA 0", "SMA 1", "SMA 2", "NPA"]
 ORDER_3 = ["Standard", "SMA", "NPA"]

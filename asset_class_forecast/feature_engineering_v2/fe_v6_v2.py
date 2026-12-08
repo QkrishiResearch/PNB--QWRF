@@ -36,8 +36,9 @@ warnings.filterwarnings("ignore")
 
 ORDER = ["Standard", "SMA 0", "SMA 1", "SMA 2", "NPA"]
 ASSET_DIR = Path(__file__).resolve().parents[1]
-DEFAULT_TRAIN = ASSET_DIR / "v6_dataset" / "results" / "synthetic_training_v6_train.csv"
-DEFAULT_TEST = ASSET_DIR / "v6_dataset" / "results" / "synthetic_training_v6_test.csv"
+# v7: no 2018-2019 information in training anomaly baselines (v6 used 5-year LOYO).
+DEFAULT_TRAIN = ASSET_DIR / "v7_dataset" / "results" / "synthetic_training_v7_train.csv"
+DEFAULT_TEST = ASSET_DIR / "v7_dataset" / "results" / "synthetic_training_v7_test.csv"
 DEFAULT_OUT = Path(__file__).resolve().parent
 
 EXCLUDE = {
@@ -213,8 +214,10 @@ def main() -> None:
 
     wx_raw_cols = [c for c in tr.columns if c.startswith("wx_")]
     BLOCKS = {
-        "loan_raw": ["sanction amount", "balance outstanding", "rate of interest", "loan_age_days"],
-        "loan_eng": ["log_sanction", "log_balance", "utilisation", "rate of interest", "loan_age_days"],
+        # balance outstanding and its derivatives (log_balance, utilisation) are
+        # excluded by the Issue #72 feature rule (state at the reporting date).
+        "loan_raw": ["sanction amount", "rate of interest", "loan_age_days"],
+        "loan_eng": ["log_sanction", "rate of interest", "loan_age_days"],
         "ins_raw": ["insured"],
         "ins_eng": ["ins_active", "ins_expired", "ins_pending", "ins_days_to_expiry"],
         "yield_raw": ["yield_anomaly_zscore"],
