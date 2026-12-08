@@ -8,12 +8,11 @@ Loads and validates all upstream inputs without modifying any upstream file:
   - M3 (#51):      yield_forecast/results/production_forecast_v1.csv
   - Geo (#42/#6):  geography_master/geography_master_v1.csv
 
-The M6 prediction file carries no account key: #72 writes it in the row order of
-the v7 test portfolio. It is therefore linked by position, and the link is checked
-fail-closed (see `attach_m6_predictions`): same row count, unique account numbers,
-the full 996-label `y_true` sequence identical to the portfolio's `asset class`,
-valid probabilities. A prediction file from another dataset version (e.g. v6,
-85.9% label agreement) is rejected rather than silently misaligned.
+M6 predictions are joined to the portfolio on the non-identifying link columns that
+#72 writes next to every prediction (`M6_LINK_COLUMNS`: snapshot year, branch ID,
+sanction amount, rate of interest, loan age), not by row order. The join must be
+one-to-one and complete, and each joined row's `y_true` must equal the portfolio's
+`asset class`; see `attach_m6_predictions`.
 """
 from __future__ import annotations
 
@@ -45,30 +44,40 @@ DEFAULT_M3_PROD_PATH = GITHUB_REPO / "yield_forecast" / "results" / "production_
 
 
 M6_PROB_COLUMNS = ("prob_Standard", "prob_SMA 0", "prob_SMA 1", "prob_SMA 2", "prob_NPA")
+M6_LINK_COLUMNS = ["snapshot_year", "branch ID", "sanction amount", "rate of interest", "loan_age_days"]
 
 
 def attach_m6_predictions(portfolio: pd.DataFrame, m6_preds: pd.DataFrame) -> pd.DataFrame:
     """Attach pseudonymised account_ref and M6 p_stress to the portfolio, fail-closed.
 
-    The #72 prediction file has no account key, only the test-set row order, so the
-    link is positional. It is accepted only when every check below holds.
+    Predictions are joined on M6_LINK_COLUMNS (key join, row order is irrelevant).
+    Raises unless: the key is unique on both sides, every portfolio row finds exactly
+    one prediction and every prediction is used, the joined `y_true` equals the
+    portfolio `asset class`, and the probabilities are valid.
     """
-    if len(portfolio) != len(m6_preds):
-        raise ValueError(f"Portfolio ({len(portfolio)}) and M6 predictions ({len(m6_preds)}) row count mismatch.")
-    accounts = portfolio["account number"]
-    if accounts.isna().any() or accounts.astype(str).str.strip().eq("").any():
-        raise ValueError("Portfolio has missing account numbers; cannot pseudonymise and link M6 predictions.")
-    if not accounts.astype(str).str.strip().is_unique:
-        raise ValueError("Portfolio account numbers are not unique; positional M6 link would be ambiguous.")
-    mismatch = int((portfolio["asset class"].astype(str).to_numpy() != m6_preds["y_true"].astype(str).to_numpy()).sum())
-    if mismatch:
+    missing_link = [c for c in M6_LINK_COLUMNS if c not in m6_preds.columns]
+    if missing_link:
         raise ValueError(
-            f"Portfolio asset class does not align row-for-row with M6 y_true ({mismatch} of {len(portfolio)} rows differ); "
-            "the prediction file was produced from a different portfolio version."
+            f"M6 predictions lack link columns {missing_link}; regenerate them with "
+            "asset_class_forecast/train1/train_benchmark.py (positional linking is not accepted)."
         )
-    missing_cols = [c for c in (*M6_PROB_COLUMNS, "p_stress_sma2_npa") if c not in m6_preds.columns]
+    missing_cols = [c for c in (*M6_PROB_COLUMNS, "p_stress_sma2_npa", "y_true") if c not in m6_preds.columns]
     if missing_cols:
         raise ValueError(f"M6 predictions missing columns: {missing_cols}")
+    if len(portfolio) != len(m6_preds):
+        raise ValueError(f"Portfolio ({len(portfolio)}) and M6 predictions ({len(m6_preds)}) row count mismatch.")
+
+    accounts = portfolio["account number"]
+    if accounts.isna().any() or accounts.astype(str).str.strip().eq("").any():
+        raise ValueError("Portfolio has missing account numbers; cannot pseudonymise accounts.")
+    if not accounts.astype(str).str.strip().is_unique:
+        raise ValueError("Portfolio account numbers are not unique.")
+    for name, frame in (("portfolio", portfolio), ("M6 predictions", m6_preds)):
+        if frame[M6_LINK_COLUMNS].isna().any().any():
+            raise ValueError(f"{name} has missing values in link columns {M6_LINK_COLUMNS}.")
+        if frame[M6_LINK_COLUMNS].duplicated().any():
+            raise ValueError(f"{name} link key {M6_LINK_COLUMNS} is not unique; cannot join M6 predictions.")
+
     probs = m6_preds[list(M6_PROB_COLUMNS)].to_numpy(dtype=float)
     p_stress = m6_preds["p_stress_sma2_npa"].to_numpy(dtype=float)
     if np.isnan(probs).any() or np.isnan(p_stress).any():
@@ -78,9 +87,23 @@ def attach_m6_predictions(portfolio: pd.DataFrame, m6_preds: pd.DataFrame) -> pd
     if (np.abs(p_stress - (m6_preds["prob_SMA 2"].to_numpy(float) + m6_preds["prob_NPA"].to_numpy(float))) > 1e-9).any():
         raise ValueError("M6 p_stress_sma2_npa is not P(SMA 2) + P(NPA).")
 
-    out = portfolio.copy()
-    out["account_ref"] = accounts.astype(str).str.strip().map(_pseudonymise_account)
-    out["p_stress_m6"] = p_stress
+    preds = m6_preds[[*M6_LINK_COLUMNS, "y_true", "p_stress_sma2_npa"]]
+    out = portfolio.merge(preds, on=M6_LINK_COLUMNS, how="left", validate="one_to_one")
+    unmatched = int(out["p_stress_sma2_npa"].isna().sum())
+    if unmatched:
+        raise ValueError(
+            f"{unmatched} of {len(portfolio)} portfolio rows have no M6 prediction on {M6_LINK_COLUMNS}; "
+            "the prediction file was produced from a different portfolio version."
+        )
+    mismatch = int((out["asset class"].astype(str) != out["y_true"].astype(str)).sum())
+    if mismatch:
+        raise ValueError(
+            f"{mismatch} joined rows have M6 y_true different from the portfolio asset class; "
+            "the prediction file was produced from a different portfolio version."
+        )
+
+    out["account_ref"] = out["account number"].astype(str).str.strip().map(_pseudonymise_account)
+    out = out.rename(columns={"p_stress_sma2_npa": "p_stress_m6"}).drop(columns=["y_true"])
     return out
 
 

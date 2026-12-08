@@ -41,7 +41,7 @@ issue_72/
         ├── benchmark_3class_v1_vs_v2.csv
         ├── best_5class_model.joblib
         ├── best_3class_model.joblib
-        ├── best_model_test_predictions_5class.csv
+        ├── best_model_test_predictions_5class.csv   # probs, y_true, y_pred, p_stress + link key (see below)
         ├── best_model_test_predictions_3class.csv
         ├── feature_importance_best_5class.csv
         ├── feature_importance_best_3class.csv
@@ -102,3 +102,7 @@ python asset_class_forecast\run_all.py
 # Quick verification (verify datasets -> deliverables -> tests using saved models):
 python asset_class_forecast\run_all.py --quick
 ```
+
+## Prediction link key
+
+Each row of `best_model_test_predictions_{5,3}class.csv` also carries `snapshot_year`, `branch ID`, `sanction amount`, `rate of interest` and `loan_age_days`, copied from the v7 test set. Together they are unique and contain no names, addresses, customer IDs or account numbers. Downstream modules (#74 `risk_ear`) join predictions to the portfolio on these columns instead of relying on row order. These columns are **not** model inputs.

@@ -19,6 +19,7 @@ WORKSPACE_ROOT = RISK_EAR_DIR.parent
 if str(WORKSPACE_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKSPACE_ROOT))
 
+from risk_ear.inputs_loader import DEFAULT_PORTFOLIO_PATH  # noqa: E402
 from risk_ear.exposure_at_risk import (  # noqa: E402
     RESULTS_DIR,
     _shortfall_share,
@@ -60,7 +61,8 @@ class TestRiskEar(unittest.TestCase):
         branch = pd.read_csv(RESULTS_DIR / "branch_risk_summary_v1.csv")
         recon = pd.read_csv(RESULTS_DIR / "ear_reconciliation_v1.csv")
 
-        self.assertEqual(len(ear), 996)
+        portfolio = pd.read_csv(DEFAULT_PORTFOLIO_PATH)
+        self.assertEqual(len(ear), len(portfolio))  # R1 excludes no v7 test account; derived, not hard-coded
         self.assertTrue(bool(ear["m3_forecast_available"].all()))
         self.assertTrue((recon["status"] == "pass").all())
         self.assertEqual(int(round(ear["balance_outstanding"].sum())), int(round(dist["total_balance_outstanding"].sum())))

@@ -16,14 +16,16 @@ v7 is the leak-free dataset that #72's merged models were trained and scored on.
 
 ### How M6 predictions are linked to accounts
 
-The #72 prediction file has no account key; it is written in the row order of the v7 test portfolio. `inputs_loader.attach_m6_predictions` links it by position and accepts the link **only** if all of these hold, otherwise it raises:
+`inputs_loader.attach_m6_predictions` **joins on a key, not row order**. #72's `train_benchmark.py` writes five non-identifying loan attributes next to every test prediction: `snapshot_year`, `branch ID`, `sanction amount`, `rate of interest` and `loan_age_days`. Together they are unique in the v7 test set. Before writing them, #72 checks that its feature matrix is in test-set row order.
 
-- same row count;
-- every account number present and unique;
-- the full `y_true` sequence identical, row for row, to the portfolio's `asset class`;
-- all five class probabilities present and summing to 1, and `p_stress_sma2_npa = P(SMA 2) + P(NPA)`.
+The join is accepted **only** if all of these hold, otherwise it raises:
 
-Account numbers are then replaced by the keyed pseudonym `account_ref` (HMAC-SHA256 from #73), and every raw identifier column is dropped before any calculation. A key-based join would be stronger; it needs #72 to write `account_ref` into its prediction file.
+- the link columns are present (a prediction file without them is refused);
+- the key is unique and complete on both sides, and the join is one-to-one with no unmatched rows;
+- each joined `y_true` equals the portfolio's `asset class`;
+- all five class probabilities are present and sum to 1, and `p_stress_sma2_npa = P(SMA 2) + P(NPA)`.
+
+Reordering the prediction file, even within one class, does not change any account's probability; a test checks this. Account numbers are then replaced by the keyed pseudonym `account_ref` (HMAC-SHA256 from #73), and every raw identifier column is dropped before any calculation.
 
 ## 2. Method
 
@@ -43,7 +45,13 @@ For each account that R1 does not exclude:
 
 All weights and frictions are in `ear_config_v1.json` and are tagged `synthetic_assumption`. They are not calibrated to PNB LGD or PMFBY claims data.
 
-**Missing values** are not imputed: an account without a usable M3 forecast keeps `NaN` shortfall and EaR. Every v7 test account currently matches an M3 forecast (996 of 996).
+**Missing values** are not imputed. An account without a usable M3 forecast keeps `NaN` shortfall and EaR. An account with a point forecast but no scenario range keeps `NaN` low/high EaR (`m3_scenario_range_available = False`); the run does not abort. In R4, a district or branch EaR total is `NaN` if any of its accounts lacks a value, so it is never under-stated by treating missing as zero. `ear_covered_account_count` and `ear_covered_balance` show the coverage. Every v7 test account currently matches an M3 forecast (996 of 996).
+
+**Fail-closed inputs.** The run stops with a specific error when:
+- M3 has two different rows for the same district, crop and year;
+- the geography master gives a district two climate zones;
+- an account's district is missing from the geography master;
+- `insurance_30day_window_days` is not 30. R2 labels the status `expiring_within_30_days`, and the status scales are keyed on that label.
 
 **Uncertainty:** #50's 80% intervals under-cover (73–76% empirical coverage), and #51's scenario ranges are exploratory.
 
@@ -54,9 +62,9 @@ All weights and frictions are in `ear_config_v1.json` and are tagged `synthetic_
 | `exposure_at_risk_v1.csv` | account (`account_ref`) | balance, insurance status, `p_stress_m6`, shortfall shares, credit/gross/net EaR |
 | `district_risk_summary_v1.csv` | district (with `climate_zone` as a label) | counts by insurance status, mean p, EaR totals |
 | `branch_risk_summary_v1.csv` | branch | same as district |
-| `ear_reconciliation_v1.csv` | check | 7 checks: R1 vs R3 vs R4 exposure, account counts and net EaR |
+| `ear_reconciliation_v1.csv` | check | 9 checks: R1 vs R3 vs R4 exposure in total **and district by district**, account counts, EaR coverage and net EaR |
 
-Current totals (996 accounts, 13 districts, 185 branches; all 7 reconciliation checks pass):
+Current totals (996 accounts, 13 districts, 185 branches; all 9 reconciliation checks pass):
 
 | Measure | ₹ |
 |---|---|
@@ -85,7 +93,7 @@ $env:QWRF_PSEUDONYM_KEY = "<secret of at least 16 bytes; never commit it>"
 .venv\Scripts\python.exe -m pytest risk_ear -q
 ```
 
-The tests set their own test-only key. They re-run the whole pipeline in a temporary folder and compare it with the committed results (all columns except `account_ref`). They also cover the M6 link checks, the forecast-area baseline, the shortfall clipping, the reconciliation and the absence of raw identifiers.
+The tests set their own test-only key. They re-run the whole pipeline in a temporary folder and compare it with the committed results (all columns except `account_ref`). They also cover the key join and its rejection cases, the fail-closed inputs, missing forecasts staying `NaN` in R4, the district-level reconciliation, the forecast-area baseline, the shortfall clipping, the reconciliation and the absence of raw identifiers.
 
 R1/R2 intermediate files are written to `risk_ear/staging_r1_r2/`, which is git-ignored.
 

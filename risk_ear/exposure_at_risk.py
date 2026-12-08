@@ -41,6 +41,12 @@ def load_ear_config(config_path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
         val = float(frictions[name])
         if not (0.0 <= val < 1.0):
             raise ValueError(f"Insurance friction {name}={val} must be in [0.0, 1.0).")
+    window = int(cfg["insurance_30day_window_days"])
+    if window != 30:
+        raise ValueError(
+            f"insurance_30day_window_days={window}: R2 (#73) labels this status 'expiring_within_30_days' "
+            "and the status scales are keyed on that label, so only 30 is supported."
+        )
     if all(float(frictions[k]) == 0.0 for k in ("exclusion_rate", "deductible_share", "basis_risk_factor", "payout_delay_penalty")):
         raise ValueError("At least one insurance friction must be > 0.0; insurance cannot remove credit risk.")
 
@@ -114,10 +120,20 @@ def compute_exposure_at_risk(
     # 3. Join climate_zone strictly as grouping/descriptor column (never a risk label)
     geo = bundle.geography_df.dropna(subset=["district_code"]).copy()
     geo["district_code"] = geo["district_code"].astype(int)
-    dist_cz = geo[["district_code", "climate_zone"]].drop_duplicates(subset=["district_code"])
+    dist_cz = geo[["district_code", "climate_zone"]].drop_duplicates()
+    conflicting = dist_cz["district_code"][dist_cz["district_code"].duplicated()].unique().tolist()
+    if conflicting:
+        raise ValueError(f"Geography master gives more than one climate_zone for district_code(s) {conflicting}.")
     if "climate_zone" in accounts.columns:
         accounts = accounts.drop(columns=["climate_zone"])
     accounts = accounts.merge(dist_cz, on="district_code", how="left", validate="many_to_one")
+    for col in ("district_code", "district_name", "climate_zone", "branch ID"):
+        n_missing = int(accounts[col].isna().sum())
+        if n_missing:
+            raise ValueError(
+                f"{n_missing} accounts have no {col} (e.g. district missing from the geography master); "
+                "R4 cannot group them."
+            )
 
     # 4. Left-join M3 (#51) forecast + bounds on (district_code, crop, snapshot_year == year)
     m3_cols = [
@@ -129,7 +145,13 @@ def compute_exposure_at_risk(
         "production_scenario_range_low_1000_tons",
         "production_scenario_range_high_1000_tons",
     ]
-    m3_sub = bundle.m3_prod_df[m3_cols].drop_duplicates(subset=["district_code", "crop", "year"])
+    m3_sub = bundle.m3_prod_df[m3_cols].drop_duplicates()
+    dup_keys = m3_sub[m3_sub.duplicated(subset=["district_code", "crop", "year"], keep=False)]
+    if not dup_keys.empty:
+        raise ValueError(
+            "M3 forecast has conflicting rows for the same (district_code, crop, year): "
+            f"{dup_keys[['district_code', 'crop', 'year']].drop_duplicates().values.tolist()}"
+        )
     accounts = accounts.merge(
         m3_sub,
         left_on=["district_code", "crop", "snapshot_year"],
@@ -144,6 +166,9 @@ def compute_exposure_at_risk(
     accounts["shortfall_point"] = _shortfall_share(base_prod, accounts["predicted_production_1000_tons"])
     accounts["shortfall_high_risk"] = _shortfall_share(base_prod, accounts["production_scenario_range_low_1000_tons"])
     accounts["m3_forecast_available"] = accounts["shortfall_point"].notna()
+    accounts["m3_scenario_range_available"] = (
+        accounts["shortfall_low_risk"].notna() & accounts["shortfall_high_risk"].notna()
+    )
 
     # 6. Gross EaR (credit-only E*p + #51 shortfall-adjusted point/low/high)
     bal = accounts["balance_outstanding"]
@@ -163,15 +188,13 @@ def compute_exposure_at_risk(
         accounts[f"net_ear_{tag}"] = accounts[f"gross_ear_{tag}"] * accounts["insurance_residual_factor"]
 
     # 8. Ordering & R1 Reconciliation Assertions
-    finite = accounts["m3_forecast_available"]
-    if not (
-        (accounts.loc[finite, "net_ear_low"] <= accounts.loc[finite, "net_ear_point"] + 1e-6).all()
-        and (accounts.loc[finite, "net_ear_point"] <= accounts.loc[finite, "net_ear_high"] + 1e-6).all()
-    ):
-        raise ValueError("Scenario EaR ordering violated (expected net_ear_low <= net_ear_point <= net_ear_high).")
+    for lo, hi in (("net_ear_low", "net_ear_point"), ("net_ear_point", "net_ear_high")):
+        both = accounts[lo].notna() & accounts[hi].notna()
+        if not (accounts.loc[both, lo] <= accounts.loc[both, hi] + 1e-6).all():
+            raise ValueError(f"Scenario EaR ordering violated (expected {lo} <= {hi}).")
 
-    r1_total = int(bundle.r1_district_totals["total_exposure"].sum())
-    r3_total = int(round(accounts["balance_outstanding"].sum()))
+    r1_total = int(round(float(bundle.r1_district_totals["total_exposure"].sum())))
+    r3_total = int(round(float(accounts["balance_outstanding"].sum())))
     if r3_total != r1_total:
         raise ValueError(f"R3 exposure ({r3_total}) does not reconcile to R1 total ({r1_total}).")
 
@@ -188,6 +211,7 @@ def compute_exposure_at_risk(
         "insurance_status",
         "p_stress_m6",
         "m3_forecast_available",
+        "m3_scenario_range_available",
         "shortfall_low_risk",
         "shortfall_point",
         "shortfall_high_risk",
@@ -211,18 +235,23 @@ def compute_exposure_at_risk(
 
     ear_df.to_csv(out_dir / "exposure_at_risk_v1.csv", index=False)
 
+    def _total(col: str) -> float:
+        # NaN (no M3 forecast) is never summed as zero: the total is NaN unless every account has a value.
+        return round(float(ear_df[col].sum(min_count=len(ear_df))), 2)
+
     summary = {
         "n_accounts": int(len(ear_df)),
         "m3_matched": int(ear_df["m3_forecast_available"].sum()),
+        "m3_scenario_range_matched": int(ear_df["m3_scenario_range_available"].sum()),
         "r1_total_exposure_inr": r1_total,
         "r3_total_exposure_inr": r3_total,
         "reconciliation_diff_inr": abs(r3_total - r1_total),
         "credit_ear_total_inr": round(float(ear_df["credit_ear"].sum()), 2),
         "net_credit_ear_total_inr": round(float(ear_df["net_credit_ear"].sum()), 2),
-        "gross_ear_point_total_inr": round(float(ear_df["gross_ear_point"].sum()), 2),
-        "net_ear_low_total_inr": round(float(ear_df["net_ear_low"].sum()), 2),
-        "net_ear_point_total_inr": round(float(ear_df["net_ear_point"].sum()), 2),
-        "net_ear_high_total_inr": round(float(ear_df["net_ear_high"].sum()), 2),
+        "gross_ear_point_total_inr": _total("gross_ear_point"),
+        "net_ear_low_total_inr": _total("net_ear_low"),
+        "net_ear_point_total_inr": _total("net_ear_point"),
+        "net_ear_high_total_inr": _total("net_ear_high"),
     }
     return ear_df, summary
 

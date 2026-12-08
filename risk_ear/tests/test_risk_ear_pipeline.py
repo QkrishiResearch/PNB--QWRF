@@ -16,6 +16,8 @@ RISK_EAR_DIR = Path(__file__).resolve().parents[1]
 if str(RISK_EAR_DIR.parent) not in sys.path:
     sys.path.insert(0, str(RISK_EAR_DIR.parent))
 
+from dataclasses import replace  # noqa: E402
+
 from risk_ear.exposure_at_risk import (  # noqa: E402
     RESULTS_DIR,
     _shortfall_share,
@@ -25,6 +27,7 @@ from risk_ear.exposure_at_risk import (  # noqa: E402
 from risk_ear.inputs_loader import (  # noqa: E402
     DEFAULT_M6_PREDS_PATH,
     DEFAULT_PORTFOLIO_PATH,
+    M6_LINK_COLUMNS,
     attach_m6_predictions,
     baseline_production_1000_tons,
     load_upstream_inputs,
@@ -59,19 +62,46 @@ def test_attach_m6_accepts_aligned_v7_predictions(portfolio, m6_preds):
     assert out["account_ref"].is_unique
 
 
+def test_attach_m6_joins_by_key_not_row_order(portfolio, m6_preds):
+    """Shuffling the prediction file (even within a class) must not change any account's p."""
+    expected = attach_m6_predictions(portfolio, m6_preds)
+    shuffled = m6_preds.sample(frac=1.0, random_state=0).reset_index(drop=True)
+    within_class = m6_preds.sort_values("y_true", kind="stable").reset_index(drop=True)
+    for variant in (shuffled, within_class):
+        got = attach_m6_predictions(portfolio, variant)
+        np.testing.assert_array_equal(got["p_stress_m6"].to_numpy(), expected["p_stress_m6"].to_numpy())
+        assert got["account_ref"].tolist() == expected["account_ref"].tolist()
+
+
+def test_attach_m6_rejects_predictions_without_link_columns(portfolio, m6_preds):
+    with pytest.raises(ValueError, match="lack link columns"):
+        attach_m6_predictions(portfolio, m6_preds.drop(columns=["loan_age_days"]))
+
+
 def test_attach_m6_rejects_row_count_mismatch(portfolio, m6_preds):
     with pytest.raises(ValueError, match="row count mismatch"):
         attach_m6_predictions(portfolio, m6_preds.iloc[:-1])
 
 
-def test_attach_m6_rejects_reordered_predictions(portfolio, m6_preds):
-    labels = m6_preds["y_true"].astype(str)
-    i = 0
-    j = int(np.flatnonzero(labels.to_numpy() != labels.iloc[i])[0])
-    order = list(range(len(m6_preds)))
-    order[i], order[j] = order[j], order[i]
-    with pytest.raises(ValueError, match="does not align row-for-row"):
-        attach_m6_predictions(portfolio, m6_preds.iloc[order].reset_index(drop=True))
+def test_attach_m6_rejects_unmatched_keys(portfolio, m6_preds):
+    bad = m6_preds.copy()
+    bad.loc[0, "loan_age_days"] = -1  # key no longer exists in the portfolio
+    with pytest.raises(ValueError, match="no M6 prediction"):
+        attach_m6_predictions(portfolio, bad)
+
+
+def test_attach_m6_rejects_label_mismatch(portfolio, m6_preds):
+    bad = m6_preds.copy()
+    bad.loc[0, "y_true"] = "NPA" if bad.loc[0, "y_true"] != "NPA" else "Standard"
+    with pytest.raises(ValueError, match="y_true different"):
+        attach_m6_predictions(portfolio, bad)
+
+
+def test_attach_m6_rejects_duplicate_keys(portfolio, m6_preds):
+    bad = m6_preds.copy()
+    bad.loc[1, M6_LINK_COLUMNS] = bad.loc[0, M6_LINK_COLUMNS].to_numpy()
+    with pytest.raises(ValueError, match="not unique"):
+        attach_m6_predictions(portfolio, bad)
 
 
 def test_attach_m6_rejects_duplicate_or_missing_accounts(portfolio, m6_preds):
@@ -175,3 +205,85 @@ def test_pipeline_ear_invariants(pipeline_run):
         assert ear[col].between(0.0, 1.0).all()
     assert (ear["shortfall_low_risk"] <= ear["shortfall_point"] + 1e-9).all()
     assert (ear["shortfall_point"] <= ear["shortfall_high_risk"] + 1e-9).all()
+
+
+# --- Fail-closed behaviour on bad upstream data ------------------------------------
+
+def _rerun(bundle, tmp_path, cfg=None):
+    cfg = cfg or load_ear_config()
+    return compute_exposure_at_risk(bundle, cfg, output_dir=tmp_path)
+
+
+def test_missing_m3_forecast_stays_nan_in_summaries(pipeline_run, tmp_path):
+    bundle = pipeline_run["bundle"]
+    first = pipeline_run["ear"].iloc[0]
+    m3 = bundle.m3_prod_df.copy()
+    hit = (m3["district_code"] == first["district_code"]) & (m3["crop"] == first["crop"]) & (m3["year"] == first["snapshot_year"])
+    m3.loc[hit, "predicted_production_1000_tons"] = np.nan
+    ear, summary = _rerun(replace(bundle, m3_prod_df=m3), tmp_path)
+    assert ear["net_ear_point"].isna().sum() > 0
+    assert np.isnan(summary["net_ear_point_total_inr"])
+    dist, _, recon = compute_r4_summaries(ear, bundle.r1_district_totals, output_dir=tmp_path)
+    row = dist[dist["district_code"] == first["district_code"]].iloc[0]
+    assert np.isnan(row["net_ear_point"]) and np.isnan(row["net_ear_point_pct_of_exposure"])
+    assert row["ear_covered_account_count"] < row["account_count"]
+    assert (recon["status"] == "pass").all()
+
+
+def test_missing_scenario_bound_does_not_abort_run(pipeline_run, tmp_path):
+    bundle = pipeline_run["bundle"]
+    first = pipeline_run["ear"].iloc[0]
+    m3 = bundle.m3_prod_df.copy()
+    hit = (m3["district_code"] == first["district_code"]) & (m3["crop"] == first["crop"]) & (m3["year"] == first["snapshot_year"])
+    m3.loc[hit, "production_scenario_range_low_1000_tons"] = np.nan
+    ear, _ = _rerun(replace(bundle, m3_prod_df=m3), tmp_path)  # must not raise "ordering violated"
+    assert ear["net_ear_high"].isna().sum() > 0
+    assert ear["net_ear_point"].notna().all()
+    assert (~ear["m3_scenario_range_available"]).sum() == ear["net_ear_high"].isna().sum()
+
+
+def test_conflicting_m3_rows_raise(pipeline_run, tmp_path):
+    bundle = pipeline_run["bundle"]
+    m3 = bundle.m3_prod_df
+    dup = m3.iloc[[0]].copy()
+    dup["predicted_production_1000_tons"] += 1.0
+    with pytest.raises(ValueError, match="conflicting rows"):
+        _rerun(replace(bundle, m3_prod_df=pd.concat([m3, dup], ignore_index=True)), tmp_path)
+
+
+def test_district_missing_from_geography_raises_clear_error(pipeline_run, tmp_path):
+    bundle = pipeline_run["bundle"]
+    code = int(pipeline_run["ear"]["district_code"].iloc[0])
+    geo = bundle.geography_df[bundle.geography_df["district_code"] != code]
+    with pytest.raises(ValueError, match="no climate_zone"):
+        _rerun(replace(bundle, geography_df=geo), tmp_path)
+
+
+def test_conflicting_climate_zone_raises(pipeline_run, tmp_path):
+    bundle = pipeline_run["bundle"]
+    geo = bundle.geography_df.dropna(subset=["district_code"])
+    extra = geo.iloc[[0]].copy()
+    extra["climate_zone"] = "Climate Zone 99"
+    with pytest.raises(ValueError, match="more than one climate_zone"):
+        _rerun(replace(bundle, geography_df=pd.concat([bundle.geography_df, extra], ignore_index=True)), tmp_path)
+
+
+def test_r4_detects_district_level_mismatch_with_r1(pipeline_run, tmp_path):
+    ear = pipeline_run["ear"].copy()
+    codes = sorted(ear["district_code"].unique())
+    moved = ear.index[ear["district_code"] == codes[0]][0]
+    # Re-file one account under another district: grand totals still agree, districts do not.
+    other = ear[ear["district_code"] == codes[1]].iloc[0]
+    ear.loc[moved, ["district_code", "district_name", "climate_zone"]] = other[["district_code", "district_name", "climate_zone"]].to_numpy()
+    with pytest.raises(ValueError, match="exposure_by_district"):
+        compute_r4_summaries(ear, pipeline_run["bundle"].r1_district_totals, output_dir=tmp_path)
+
+
+def test_insurance_window_other_than_30_is_rejected(tmp_path):
+    import json
+    cfg = load_ear_config()
+    cfg["insurance_30day_window_days"] = 45
+    path = tmp_path / "cfg.json"
+    path.write_text(json.dumps(cfg), encoding="utf-8")
+    with pytest.raises(ValueError, match="only 30 is supported"):
+        load_ear_config(path)
