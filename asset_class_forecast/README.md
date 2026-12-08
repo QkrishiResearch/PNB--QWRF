@@ -88,26 +88,27 @@ Full results, model comparisons, and interpretations are documented in [`train1/
 
 | Model (v2 FE) | Test Acc | Macro-F1 | Test LogLoss | Ord. MAE | QWK | Stress AUC | Stress Brier | Merged 3c Acc |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **CatBoost v2** | 0.3986 | 0.3051 | **1.3680** | 1.0653 | 0.5273 | 0.8062 | 0.1727 | 0.6024 |
-| **HistGBR v2** | 0.3956 | **0.3165** | 1.4633 | **1.0090** | **0.5579** | **0.8223** | — | — |
-| **RandomForest v2** | **0.4006** | — | 1.3747 | — | — | — | **0.1616** | — |
-| **MajorityPrior** | 0.2992 | 0.0921 | 1.5789 | — | — | — | — | — |
+| **CatBoost v2** | **0.4217** | **0.3240** | **1.2959** | 1.0110 | 0.5624 | **0.8340** | **0.1543** | **0.6556** |
+| **HistGBR v2** | 0.4036 | 0.3182 | 1.4300 | **1.0000** | **0.5730** | 0.8271 | 0.1586 | 0.6094 |
+| **RandomForest v2** | 0.4096 | 0.2933 | 1.3592 | 1.0402 | 0.5438 | 0.8296 | 0.1592 | 0.6295 |
+| **MajorityPrior** | 0.2992 | 0.0921 | 1.5789 | — | — | — | — | 0.5402 |
 
 ### Track 2 — 3-Class Benchmark (`STANDARD`, `SMA`, `NPA`)
 
 | Model (v2 FE) | Test Acc | Macro-F1 | Test LogLoss | QWK | NPA F1 | NPA AUC |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **HistGBR v2** | **0.6135** | **0.5706** | 0.7990 | **0.5246** | **0.4330** | **0.8404** |
-| **CatBoost v2** | 0.6094 | 0.5522 | **0.7733** | 0.5224 | — | 0.8222 |
+| **HistGBR v2** | **0.6606** | **0.6250** | 0.7911 | **0.5769** | **0.5033** | 0.8609 |
+| **CatBoost v2** | 0.6486 | 0.5966 | **0.7419** | 0.5590 | 0.4199 | 0.8361 |
+| **RandomForest v2** | 0.6245 | 0.5043 | 0.7848 | 0.4111 | 0.2234 | **0.8645** |
 | **MajorityPrior** | 0.5402 | 0.2338 | 0.9875 | — | — | — |
 
 ### Top Predictive Features (Permutation Importance)
 
-1. `yield_anomaly_zscore` (`+0.3568` 5-class / `+0.3663` 3-class)
-2. `dry_spell_kharif` (`+0.0820` 5-class / `+0.0706` 3-class)
-3. `ins_active` (`+0.0430` 5-class / `+0.0461` 3-class)
-4. `rate of interest` (`+0.0347` 5-class / `+0.0317` 3-class)
-5. `crop` (`+0.0161` 5-class / `+0.0147` 3-class)
+1. `yield_anomaly_zscore` (`+0.4074` 5-class / `+0.3643` 3-class)
+2. `dry_spell_kharif` (`+0.1154` 5-class / `+0.1024` 3-class)
+3. `crop` (`+0.0686` 5-class / `+0.0340` 3-class)
+4. `ins_active` (`+0.0418` 5-class / `+0.0358` 3-class)
+5. `rate of interest` (`+0.0374` 5-class / `+0.0277` 3-class)
 
 ---
 

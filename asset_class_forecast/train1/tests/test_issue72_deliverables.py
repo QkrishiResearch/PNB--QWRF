@@ -108,6 +108,23 @@ class TestIssue72Deliverables(unittest.TestCase):
         self.assertEqual(int(cm3["row_total"].sum()), 996)
         self.assertEqual(int(cal["n_loans"].sum()), 996)
 
+    def test_crops_restricted_to_11_eligible_crops(self):
+        repo_root = ISSUE_DIR.parent
+        elig_path = repo_root / "CropModelEligibility" / "crop_model_eligibility_v1.csv"
+        elig = pd.read_csv(elig_path)
+        eligible_crops = set(elig.loc[elig["proceed_to_modelling"].astype(bool), "crop"].astype(str))
+        self.assertEqual(len(eligible_crops), 11)
+
+        for ds_dir, prefix in [("v6_dataset", "v6"), ("v7_dataset", "v7")]:
+            for split in ("train", "test"):
+                crops = set(
+                    pd.read_csv(ISSUE_DIR / ds_dir / "results" / f"synthetic_training_{prefix}_{split}.csv", usecols=["crop"])[
+                        "crop"
+                    ].astype(str)
+                )
+                extra = crops - eligible_crops
+                self.assertFalse(extra, f"{ds_dir}/{split} contains non-eligible crops: {extra}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,2 @@
+dropped_for_redundancy,n_before,n_after,mean_f1_before,mean_f1_after,mean_logloss_before,mean_logloss_after
+balance outstanding,17,16,0.21025432461395835,0.20789862032125997,1.5793128841627677,1.5777677771870309

@@ -7,13 +7,13 @@ ins_active,binary flag,passthrough
 ins_expired,binary flag,passthrough
 ins_pending,binary flag,passthrough
 ins_days_to_expiry,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-0.64; NaN -> 0 plus explicit missing-indicator column (linear); NaN kept (tree)
-yield_anomaly_zscore,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-1.94
+yield_anomaly_zscore,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-2.03
 heat_idx_kharif,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=0.10
 wet_extreme_kharif,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=1.07
 dry_spell_kharif,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=4.20
 ne_heat_idx,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=2.04
 crop_win_rain_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=0.55
-crop_win_tmax_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=0.33
+crop_win_tmax_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=0.32
 climate_zone,categorical,one-hot (linear); integer code (tree); unseen level -> all zeros
 circle,categorical,one-hot (linear); integer code (tree); unseen level -> all zeros
 crop,categorical,one-hot (linear); integer code (tree); unseen level -> all zeros

@@ -52,15 +52,20 @@ def _load_top4_crop_weights(
     top_k: int = 4,
 ) -> tuple[dict[int, dict[str, float]], pd.DataFrame]:
     """
-    Compute each district's Top-K individual non-aggregate crops by mean cultivated area
+    Compute each district's Top-K eligible individual crops by mean cultivated area
     strictly over ref_years (2015-2017 training years) and return normalized weights.
     """
+    elig_path = GITHUB_REPO / "CropModelEligibility" / "crop_model_eligibility_v1.csv"
+    elig = pd.read_csv(elig_path)
+    eligible_crops = set(elig.loc[elig["proceed_to_modelling"].astype(bool), "crop"].astype(str))
+
     cl = pd.read_csv(crop_long_path)
     ind = cl[
         cl["year"].isin(ref_years)
         & (~cl["is_aggregate"].fillna(False).astype(bool))
         & (~cl["is_group_category"].fillna(False).astype(bool))
         & (~cl["is_seasonal_component"].fillna(False).astype(bool))
+        & (cl["crop"].astype(str).isin(eligible_crops))
     ].copy()
 
     mean_area = (
@@ -125,7 +130,8 @@ def _pnb_columns(cfg: dict) -> list[str]:
 
 
 def build_v6_dataset(cfg: dict) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
-    base_cfg_path = (V6_DIR / cfg["base_config"]).resolve()
+    cand_cfg = (V6_DIR / cfg["base_config"]).resolve()
+    base_cfg_path = cand_cfg if cand_cfg.exists() else (GITHUB_REPO / "synthetic_portfolio" / "synthetic_config_v1.json")
     base_cfg = json.loads(base_cfg_path.read_text(encoding="utf-8"))
 
     # Expand synthetic name lists cleanly in memory so 11,000 crop accounts (>600 in Anantapuramu)
@@ -335,7 +341,6 @@ def main() -> None:
     test_df = frame[frame["split"] == "test"].reset_index(drop=True)
 
     out_dirs = [
-        GITHUB_REPO / "financial_train_test_data" / "v6",
         V6_DIR / "results",
     ]
     hashes = {}
@@ -376,7 +381,6 @@ def main() -> None:
     rep_df = pd.DataFrame(rep_rows, columns=["section", "key", "value"])
     for od in out_dirs:
         rep_df.to_csv(od / "synthetic_training_report_v6.csv", index=False)
-    rep_df.to_csv(V6_DIR / "synthetic_training_report_v6.csv", index=False)
 
     print(f"[SAVED] v6 generated: train={len(train_df)} rows, test={len(test_df)} rows, cols={len(cols_full)}")
     print(f"  signal_variance_share={diag['signal_variance_share']:.4f} | weather cols={len(cfg['weather_feature_columns'])}")

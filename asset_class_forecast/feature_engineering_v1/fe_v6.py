@@ -33,11 +33,12 @@ EXCLUDE = {
  'insurance_start_date':'raw date: used only to derive features', 'insurance_end_date':'raw date: used only to derive features'}
 
 # ---------- Stage 2: engineered candidates ----------
-CROP_GROUP = {'rice':'cereal','maize':'cereal','finger_millet':'cereal','pigeonpea':'pulse','chickpea':'pulse',
-              'groundnut':'oilseed','sesamum':'oilseed','cotton':'fibre','sugarcane':'sugar'}
+CROP_GROUP = {'rice':'cereal','maize':'cereal','finger_millet':'cereal','pearl_millet':'cereal','rabi_sorghum':'cereal',
+              'pigeonpea':'pulse','chickpea':'pulse','groundnut':'oilseed','sesamum':'oilseed','sunflower':'oilseed',
+              'cotton':'fibre','sugarcane':'sugar'}
 # weather window per crop from the (user-supplied, unverified) crop calendar; rain z only exists for kharif/annual_crop
 WIN_RAIN = {c:'wx_kharif__rain_sum_z' for c in CROP_GROUP}; WIN_RAIN.update(chickpea='wx_annual_crop__rain_sum_z', sugarcane='wx_annual_crop__rain_sum_z')
-WIN_TMAX = {c:'wx_kharif__tmax_mean_z' for c in CROP_GROUP}; WIN_TMAX.update(chickpea='wx_ne__tmax_mean_z', sugarcane='wx_annual_crop__tmax_mean_z')
+WIN_TMAX = {c:'wx_kharif__tmax_mean_z' for c in CROP_GROUP}; WIN_TMAX.update(chickpea='wx_ne__tmax_mean_z', rabi_sorghum='wx_ne__tmax_mean_z', sugarcane='wx_annual_crop__tmax_mean_z')
 def build(d):
     d = d.copy()
     rep = pd.to_datetime(d.reporting_date); s = pd.to_datetime(d.insurance_start_date); e = pd.to_datetime(d.insurance_end_date)

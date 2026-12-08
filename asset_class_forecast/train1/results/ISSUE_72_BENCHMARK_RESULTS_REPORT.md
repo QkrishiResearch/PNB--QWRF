@@ -134,11 +134,13 @@ True_NPA                     4       108        48   <-- Only 2.5% of NPA missed
 
 ---
 
-## 6. Post-Processing Deliverables: Per-Group $p_g$, Confusion Matrices & Calibration
+## 6. Post-Processing Deliverables (11-Eligible-Crops Run): Per-Group $p_g$, Confusion Matrices & Calibration
+
+> **Updated Run Note:** `v6`/`v7` Top-4 crop selection is restricted strictly to the **11 eligible crops** (`proceed_to_modelling == True` in `CropModelEligibility/crop_model_eligibility_v1.csv`). Under this alignment, `CatBoost v2` improved to `Test Log-Loss = 1.2959`, `Test Acc = 0.4217`, `Macro-F1 = 0.3240`, `Stress ROC-AUC = 0.8340`, `Stress Brier = 0.1543`, and `Merged 3-Class Acc = 0.6556`; 3-class `HistGBR v2` reached `Test Acc = 0.6606`, `Macro-F1 = 0.6250`, and `NPA ROC-AUC = 0.8609` (`CatBoost v2` `Log-Loss = 0.7419`).
 
 ### 6.1 Stress Probability Definition Decision (**Option A**)
 - **Adopted Definition (Option A):** Downstream modules (**#74 Exposure-at-Risk**, **#75 Risk Score**, and **Problem A**) use the model-predicted stress probability $p_i = P(\text{SMA 2})_i + P(\text{NPA})_i$ aggregated to group level $p_g$ (both unweighted `p_g_model` and sanction-weighted `p_g_weighted`).
-- **Benchmark Column Retained:** `raw_stress_rate_observed` (historical share of `SMA 2` + `NPA`) is kept side-by-side in [`per_group_pg_table.csv`](per_group_pg_table.csv) (`102` `snapshot_year × district × crop` groups) and [`per_group_pg_district_crop.csv`](per_group_pg_district_crop.csv) (`51` `district × crop` groups) for calibration comparison.
+- **Benchmark Column Retained:** `raw_stress_rate_observed` (historical share of `SMA 2` + `NPA`) is kept side-by-side in [`per_group_pg_table.csv`](per_group_pg_table.csv) (`98` `snapshot_year × district × crop` groups) and [`per_group_pg_district_crop.csv`](per_group_pg_district_crop.csv) (`49` `district × crop` groups) for calibration comparison.
 
 ### 6.2 Per-Class Confusion Matrices (`n = 996` Test Loans)
 
@@ -146,19 +148,19 @@ True_NPA                     4       108        48   <-- Only 2.5% of NPA missed
 
 | True \ Pred | Standard | SMA 0 | SMA 1 | SMA 2 | NPA | Total | Recall |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Standard** | 249 | 27 | 13 | 7 | 2 | 298 | `0.8356` |
-| **SMA 0** | 101 | 24 | 27 | 24 | 22 | 198 | `0.1212` |
-| **SMA 1** | 66 | 26 | 19 | 14 | 55 | 180 | `0.1056` |
-| **SMA 2** | 43 | 30 | 9 | 16 | 62 | 160 | `0.1000` |
-| **NPA** | 19 | 24 | 19 | 9 | 89 | 160 | `0.5562` |
+| **Standard** | 250 | 19 | 13 | 10 | 6 | 298 | `0.8389` |
+| **SMA 0** | 101 | 23 | 36 | 17 | 21 | 198 | `0.1162` |
+| **SMA 1** | 62 | 24 | 26 | 7 | 61 | 180 | `0.1444` |
+| **SMA 2** | 37 | 27 | 17 | 13 | 66 | 160 | `0.0812` |
+| **NPA** | 17 | 17 | 12 | 6 | 108 | 160 | `0.6750` |
 
-**3-Class (`HistGBR v2`, [`confusion_matrix_3class.csv`](confusion_matrix_3class.csv)):**
+**3-Class (`CatBoost v2` Best Log-Loss, [`confusion_matrix_3class.csv`](confusion_matrix_3class.csv)):**
 
 | True \ Pred | Standard | SMA | NPA | Total | Recall |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Standard** | 207 | 91 | 0 | 298 | `0.6946` |
-| **SMA** | 126 | 352 | 60 | 538 | `0.6543` |
-| **NPA** | 4 | 108 | 48 | 160 | `0.3000` |
+| **Standard** | 206 | 92 | 0 | 298 | `0.6913` |
+| **SMA** | 95 | 381 | 62 | 538 | `0.7082` |
+| **NPA** | 6 | 95 | 59 | 160 | `0.3688` |
 
 ### 6.3 Stress Probability Calibration ([`calibration_bins_5class_stress.csv`](calibration_bins_5class_stress.csv))
-- Across 10 quantile bins of `p_stress_sma2_npa` (`n = 996` test loans), observed stress rate increases monotonically with predicted `p_stress` from `0.0000` in the lowest bin (`mean_pred = 0.0369`) to `0.7200` in the highest bin (`mean_pred = 0.7956`).
+- Across 10 quantile bins of `p_stress_sma2_npa` (`n = 996` test loans), observed stress rate increases monotonically with predicted `p_stress` from `0.0000` in the lowest bin (`mean_pred = 0.0368`) to `0.8300` in the highest bin (`mean_pred = 0.8202`).

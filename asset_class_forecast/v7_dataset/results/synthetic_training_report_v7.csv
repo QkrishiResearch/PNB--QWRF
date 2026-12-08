@@ -3,24 +3,24 @@ meta,label,SYNTHETIC - not PNB data
 meta,dataset_version,v7
 meta,anomaly_protocol,train_only_loyo_2015_2017__forward_chaining_2018_2019
 meta,seed,2026
-meta,base_config_sha256,ff1f9931e63ce278d48c82e5ae0e123d927e90e9c0b925bf4c452badbb4dd10c
+meta,base_config_sha256,cf107a3b60fecb634f63c11e1474aa03e8edd6bb8e43de386d34b4931ef9f62b
 meta,rows,11000
 meta,n_features_weather_windows,12
-meta,signal_variance_share,0.9784
+meta,signal_variance_share,0.9797
 meta,noise_sd,0.25
-file_sha256,synthetic_training_v7_train.csv,195c475ad7e4c49210b25ce9f8710406e38e30172d53f57a7b3f2f46e371eb0b
-file_sha256,synthetic_training_v7_test.csv,3d98f9749bc1a58e18639de68a2503226cdbdf0b45ce0b5eb285ecc4f1089250
+file_sha256,synthetic_training_v7_train.csv,5f49990f24b7b441a378bb1a6464f85993b426a91aa6ab8eab7a0902679afa89
+file_sha256,synthetic_training_v7_test.csv,4eeadaad8849cd398a014b3e5152eb5a88a0ae6b86b345bd15af4542acffd9b2
 rows_by_split,train,10004
 rows_by_split,test,996
-crop_counts,chickpea,922
-crop_counts,cotton,1294
+crop_counts,chickpea,1137
 crop_counts,finger_millet,103
-crop_counts,groundnut,1602
-crop_counts,maize,507
-crop_counts,pigeonpea,435
-crop_counts,rice,5740
-crop_counts,sesamum,37
-crop_counts,sugarcane,360
+crop_counts,groundnut,1685
+crop_counts,maize,587
+crop_counts,pearl_millet,49
+crop_counts,pigeonpea,700
+crop_counts,rice,6271
+crop_counts,sesamum,54
+crop_counts,sugarcane,414
 asset_class_all,Standard,3299
 asset_class_all,SMA 0,2198
 asset_class_all,SMA 1,1981

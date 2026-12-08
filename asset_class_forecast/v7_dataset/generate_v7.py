@@ -98,7 +98,8 @@ def _write_v7_data_dictionary(out_path: Path, cfg: dict) -> None:
 
 
 def build_v7_dataset(cfg: dict) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
-    base_cfg_path = (V6_SCRIPT_DIR / cfg["base_config"]).resolve()
+    cand_cfg = (V6_SCRIPT_DIR / cfg["base_config"]).resolve()
+    base_cfg_path = cand_cfg if cand_cfg.exists() else (GITHUB_REPO / "synthetic_portfolio" / "synthetic_config_v1.json")
     base_cfg = json.loads(base_cfg_path.read_text(encoding="utf-8"))
 
     base = json.loads(json.dumps(base_cfg))

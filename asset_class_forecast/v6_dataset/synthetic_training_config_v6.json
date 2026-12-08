@@ -133,6 +133,30 @@
         "kharif__max_5day_rain": 0.35,
         "kharif__tmax_mean": 0.25
       }
+    },
+    "pearl_millet": {
+      "sensitivity": 1.00,
+      "weights": {
+        "kharif__rain_sum": -0.45,
+        "kharif__longest_dry": 0.35,
+        "kharif__tmax_mean": 0.20
+      }
+    },
+    "rabi_sorghum": {
+      "sensitivity": 1.00,
+      "weights": {
+        "ne__tmax_mean": 0.50,
+        "ne__hot_days": 0.40,
+        "kharif__rain_sum": -0.10
+      }
+    },
+    "sunflower": {
+      "sensitivity": 1.00,
+      "weights": {
+        "kharif__tmax_mean": 0.45,
+        "kharif__hot_days": 0.35,
+        "kharif__longest_dry": 0.20
+      }
     }
   },
   "anomaly_z_clip": 3.0,

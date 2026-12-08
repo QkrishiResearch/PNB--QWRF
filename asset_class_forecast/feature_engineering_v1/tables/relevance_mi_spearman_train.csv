@@ -1,0 +1,34 @@
+feature,missing_pct,mutual_info,spearman_with_class_rank,in_final
+yield_anomaly_zscore,0.0,0.6676,-0.638,True
+crop_win_rain_z,0.0,0.4835,-0.436,True
+crop_win_tmax_z,0.0,0.4793,0.304,True
+yield_shortfall,0.0,0.4462,0.585,False
+heat_idx_kharif,0.0,0.4125,0.101,True
+wx_ne__tmax_mean_z,0.0,0.4065,0.072,False
+wx_annual_crop__rain_sum_z,0.0,0.4032,-0.141,False
+wet_extreme_kharif,0.0,0.403,0.055,True
+wx_kharif__tmin_mean_z,0.0,0.4029,0.167,False
+ne_heat_idx,0.0,0.4005,0.08,True
+wx_kharif__tmax_mean_z,0.0,0.4004,0.198,False
+wx_kharif__max_5day_rain_z,0.0,0.4,0.055,False
+wx_annual_crop__tmin_mean_z,0.0,0.3978,0.101,False
+wx_annual_crop__rainy_days_z,0.0,0.3939,-0.181,False
+wx_annual_crop__tmax_mean_z,0.0,0.392,0.224,False
+wx_kharif__longest_dry_z,0.0,0.3903,-0.032,False
+wx_kharif__rain_sum_z,0.0,0.3901,-0.367,False
+yield_surplus,0.0,0.3685,-0.589,False
+wx_kharif__hot_days_z,0.0,0.3661,-0.102,False
+rain_deficit_kharif,0.0,0.314,0.382,True
+shortfall_x_insured,0.0,0.2661,0.367,False
+wx_ne__hot_days_z,54.9,0.0623,0.249,False
+ins_days_to_expiry,30.0,0.0403,-0.053,True
+insured,0.0,0.0226,-0.148,True
+ins_active,0.0,0.0224,-0.223,True
+rate of interest,0.0,0.0201,0.185,True
+sanction amount,0.0,0.0191,0.139,True
+log_sanction,0.0,0.0138,0.139,False
+loan_age_days,0.0,0.0016,0.06,True
+balance outstanding,0.0,0.0,0.131,True
+utilisation,0.0,0.0,-0.003,False
+loan_age_years,0.0,0.0,0.06,False
+log_balance,0.0,0.0,0.131,False

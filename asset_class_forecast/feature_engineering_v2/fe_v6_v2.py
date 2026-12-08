@@ -71,10 +71,13 @@ CROP_GROUP = {
     "rice": "cereal",
     "maize": "cereal",
     "finger_millet": "cereal",
+    "pearl_millet": "cereal",
+    "rabi_sorghum": "cereal",
     "pigeonpea": "pulse",
     "chickpea": "pulse",
     "groundnut": "oilseed",
     "sesamum": "oilseed",
+    "sunflower": "oilseed",
     "cotton": "fibre",
     "sugarcane": "sugar",
 }
@@ -83,7 +86,7 @@ WIN_RAIN = {c: "wx_kharif__rain_sum_z" for c in CROP_GROUP}
 WIN_RAIN["sugarcane"] = "wx_annual_crop__rain_sum_z"
 
 WIN_TMAX = {c: "wx_kharif__tmax_mean_z" for c in CROP_GROUP}
-WIN_TMAX.update(chickpea="wx_ne__tmax_mean_z", sugarcane="wx_annual_crop__tmax_mean_z")
+WIN_TMAX.update(chickpea="wx_ne__tmax_mean_z", rabi_sorghum="wx_ne__tmax_mean_z", sugarcane="wx_annual_crop__tmax_mean_z")
 
 FOLDS = [([2016, 2017], 2015), ([2015, 2017], 2016), ([2015, 2016], 2017)]
 CATS = {"climate_zone", "circle", "crop", "crop_group", "crop_model"}
