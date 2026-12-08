@@ -14,7 +14,10 @@ import pandas as pd
 TRAIN1_DIR = Path(__file__).resolve().parents[1]
 ISSUE_DIR = TRAIN1_DIR.parent
 RESULTS_DIR = TRAIN1_DIR / "results"
-V6_RESULTS = ISSUE_DIR / "v6_dataset" / "results"
+V7_RESULTS = ISSUE_DIR / "v7_dataset" / "results"
+_REPORT = pd.read_csv(V7_RESULTS / "synthetic_training_report_v7.csv")
+_ROWS = {r.key: int(r.value) for r in _REPORT[_REPORT.section == "rows_by_split"].itertuples()}
+N_TRAIN, N_TEST = _ROWS["train"], _ROWS["test"]
 
 FORBIDDEN_COLS = {
     "branch ID",
@@ -29,6 +32,8 @@ FORBIDDEN_COLS = {
     "overdue amount",
     "npa_flag",
     "balance outstanding",
+    "log_balance",
+    "utilisation",
     "reporting_date",
     "yield_anomaly_status",
 }
@@ -36,10 +41,10 @@ FORBIDDEN_COLS = {
 
 class TestIssue72Deliverables(unittest.TestCase):
     def test_out_of_time_split_no_overlap(self):
-        tr = pd.read_csv(V6_RESULTS / "synthetic_training_v6_train.csv", usecols=["snapshot_year", "account number"])
-        te = pd.read_csv(V6_RESULTS / "synthetic_training_v6_test.csv", usecols=["snapshot_year", "account number"])
-        self.assertEqual(len(tr), 10004)
-        self.assertEqual(len(te), 996)
+        tr = pd.read_csv(V7_RESULTS / "synthetic_training_v7_train.csv", usecols=["snapshot_year", "account number"])
+        te = pd.read_csv(V7_RESULTS / "synthetic_training_v7_test.csv", usecols=["snapshot_year", "account number"])
+        self.assertEqual(len(tr), N_TRAIN)
+        self.assertEqual(len(te), N_TEST)
         self.assertLess(int(tr["snapshot_year"].max()), int(te["snapshot_year"].min()))
         self.assertEqual(set(tr["snapshot_year"].unique()), {2015, 2016, 2017})
         self.assertEqual(set(te["snapshot_year"].unique()), {2018, 2019})
@@ -53,13 +58,15 @@ class TestIssue72Deliverables(unittest.TestCase):
                 "transformed_train_linear.csv",
                 "transformed_test_linear.csv",
             ):
-                cols = set(pd.read_csv(ISSUE_DIR / fe_ver / fname, nrows=0).columns)
+                raw = pd.read_csv(ISSUE_DIR / fe_ver / fname, nrows=0).columns
+                # Linear matrices prefix columns (cont__/cat__); check both forms.
+                cols = set(raw) | {c.split("__", 1)[1] for c in raw if c.startswith(("cont__", "cat__"))}
                 leaked = cols & FORBIDDEN_COLS
                 self.assertFalse(leaked, f"{fe_ver}/{fname} contains forbidden columns: {leaked}")
 
     def test_probabilities_sum_to_one_and_stress_definition(self):
         p5 = pd.read_csv(RESULTS_DIR / "best_model_test_predictions_5class.csv")
-        self.assertEqual(len(p5), 996)
+        self.assertEqual(len(p5), N_TEST)
         prob_cols_5 = ["prob_Standard", "prob_SMA 0", "prob_SMA 1", "prob_SMA 2", "prob_NPA"]
         vals5 = p5[prob_cols_5].to_numpy(dtype=float)
         self.assertTrue((vals5 >= 0.0).all())
@@ -68,7 +75,7 @@ class TestIssue72Deliverables(unittest.TestCase):
         self.assertTrue(np.allclose(p5["p_stress_sma2_npa"], expected_stress, atol=1e-9))
 
         p3 = pd.read_csv(RESULTS_DIR / "best_model_test_predictions_3class.csv")
-        self.assertEqual(len(p3), 996)
+        self.assertEqual(len(p3), N_TEST)
         prob_cols_3 = ["prob_Standard", "prob_SMA", "prob_NPA"]
         vals3 = p3[prob_cols_3].to_numpy(dtype=float)
         self.assertTrue((vals3 >= 0.0).all())
@@ -94,7 +101,7 @@ class TestIssue72Deliverables(unittest.TestCase):
     def test_pg_tables_and_confusion_matrices_consistent(self):
         for fname in ("per_group_pg_table.csv", "per_group_pg_district_crop.csv"):
             pg = pd.read_csv(RESULTS_DIR / fname)
-            self.assertEqual(int(pg["n_loans"].sum()), 996)
+            self.assertEqual(int(pg["n_loans"].sum()), N_TEST)
             self.assertTrue(((pg["p_g_model"] >= 0.0) & (pg["p_g_model"] <= 1.0)).all())
             self.assertTrue(((pg["p_g_weighted"] >= 0.0) & (pg["p_g_weighted"] <= 1.0)).all())
             self.assertTrue(
@@ -104,9 +111,9 @@ class TestIssue72Deliverables(unittest.TestCase):
         cm5 = pd.read_csv(RESULTS_DIR / "confusion_matrix_5class.csv")
         cm3 = pd.read_csv(RESULTS_DIR / "confusion_matrix_3class.csv")
         cal = pd.read_csv(RESULTS_DIR / "calibration_bins_5class_stress.csv")
-        self.assertEqual(int(cm5["row_total"].sum()), 996)
-        self.assertEqual(int(cm3["row_total"].sum()), 996)
-        self.assertEqual(int(cal["n_loans"].sum()), 996)
+        self.assertEqual(int(cm5["row_total"].sum()), N_TEST)
+        self.assertEqual(int(cm3["row_total"].sum()), N_TEST)
+        self.assertEqual(int(cal["n_loans"].sum()), N_TEST)
 
     def test_crops_restricted_to_11_eligible_crops(self):
         repo_root = ISSUE_DIR.parent

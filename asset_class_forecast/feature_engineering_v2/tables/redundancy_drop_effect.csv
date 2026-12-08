@@ -1,2 +1,2 @@
 dropped_for_redundancy,n_before,n_after_tree,n_after_linear_raw,hgb_logloss_before,hgb_logloss_after
-"balance outstanding,rain_deficit_kharif",20,18,18,1.9108000621752625,1.923212562461716
+rain_deficit_kharif,19,18,18,2.2837302688532017,2.2739376658360038

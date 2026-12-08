@@ -1,5 +1,5 @@
 """
-Issue #72 — Tuned Multiclass & Ordinal Asset-Class Model Benchmark (v6 Dataset).
+Issue #72 — Tuned Multiclass & Ordinal Asset-Class Model Benchmark (v7 Dataset).
 
 Compares feature_engineering_v1 vs. feature_engineering_v2 across:
   Track 1: 5-Class (Standard, SMA 0, SMA 1, SMA 2, NPA) + Merged 3-Class view + P(SMA 2)+P(NPA) calibration
@@ -7,6 +7,8 @@ Compares feature_engineering_v1 vs. feature_engineering_v2 across:
 
 All hyperparameter tuning uses 3-fold GroupKFold (grouped by snapshot_year) strictly on TRAIN (2015-2017).
 TEST (2018-2019) is scored once after locking each model's best configuration.
+The saved best model (and feature-engineering version) is chosen by TRAIN-only CV
+log-loss; test metrics are reported but never used to choose.
 """
 from __future__ import annotations
 
@@ -105,7 +107,7 @@ def run_track(target_mode: str, order: list[str]) -> tuple[pd.DataFrame, dict]:
     """Benchmark all models across feature_engineering_v1 and feature_engineering_v2."""
     n_classes = len(order)
     rows: list[dict] = []
-    best_bundle: dict = {"log_loss": float("inf")}
+    best_bundle: dict = {"cv_logloss": float("inf")}
 
     for fe_ver in ("feature_engineering_v1", "feature_engineering_v2"):
         xl_tr, xl_te, xt_tr, xt_te, lin_feats, tree_feats = load_fe_bundle(fe_ver)
@@ -156,8 +158,8 @@ def run_track(target_mode: str, order: list[str]) -> tuple[pd.DataFrame, dict]:
         probs = est.predict_proba(X_lin_te)
         metrics = evaluate_predictions(y_te, probs, n_classes)
         rows.append({"fe_version": fe_ver, "model": "LogisticRegression", "cv_logloss": cv_ll, "best_params": json.dumps(bp), **metrics})
-        if metrics["log_loss"] < best_bundle["log_loss"]:
-            best_bundle = {"log_loss": metrics["log_loss"], "model_name": "LogisticRegression", "fe_version": fe_ver, "est": est, "probs": probs, "y_te": y_te, "X_te": X_lin_te, "feats": lin_feats, "is_tree": False}
+        if cv_ll < best_bundle["cv_logloss"]:
+            best_bundle = {"cv_logloss": cv_ll, "log_loss": metrics["log_loss"], "model_name": "LogisticRegression", "fe_version": fe_ver, "est": est, "probs": probs, "y_te": y_te, "X_te": X_lin_te, "feats": lin_feats, "is_tree": False}
 
         # 4. Ordinal Cascade Classifier (Frank & Hall regularized binary logistic cascade)
         bp, cv_ll, est = tune_via_group_cv(
@@ -168,8 +170,8 @@ def run_track(target_mode: str, order: list[str]) -> tuple[pd.DataFrame, dict]:
         probs = est.predict_proba(X_lin_te)
         metrics = evaluate_predictions(y_te, probs, n_classes)
         rows.append({"fe_version": fe_ver, "model": "OrdinalCascade", "cv_logloss": cv_ll, "best_params": json.dumps(bp), **metrics})
-        if metrics["log_loss"] < best_bundle["log_loss"]:
-            best_bundle = {"log_loss": metrics["log_loss"], "model_name": "OrdinalCascade", "fe_version": fe_ver, "est": est, "probs": probs, "y_te": y_te, "X_te": X_lin_te, "feats": lin_feats, "is_tree": False}
+        if cv_ll < best_bundle["cv_logloss"]:
+            best_bundle = {"cv_logloss": cv_ll, "log_loss": metrics["log_loss"], "model_name": "OrdinalCascade", "fe_version": fe_ver, "est": est, "probs": probs, "y_te": y_te, "X_te": X_lin_te, "feats": lin_feats, "is_tree": False}
 
         # 5. RandomForest (median imputer + OHE inside CV pipeline)
         print(f"  [{target_mode} | {fe_ver}] Tuning RandomForest...", flush=True)
@@ -181,8 +183,8 @@ def run_track(target_mode: str, order: list[str]) -> tuple[pd.DataFrame, dict]:
         probs = est.predict_proba(X_tree_int_te)
         metrics = evaluate_predictions(y_te, probs, n_classes)
         rows.append({"fe_version": fe_ver, "model": "RandomForest", "cv_logloss": cv_ll, "best_params": json.dumps(bp), **metrics})
-        if metrics["log_loss"] < best_bundle["log_loss"]:
-            best_bundle = {"log_loss": metrics["log_loss"], "model_name": "RandomForest", "fe_version": fe_ver, "est": est, "probs": probs, "y_te": y_te, "X_te": X_tree_int_te, "feats": tree_feats, "is_tree": True}
+        if cv_ll < best_bundle["cv_logloss"]:
+            best_bundle = {"cv_logloss": cv_ll, "log_loss": metrics["log_loss"], "model_name": "RandomForest", "fe_version": fe_ver, "est": est, "probs": probs, "y_te": y_te, "X_te": X_tree_int_te, "feats": tree_feats, "is_tree": True}
 
         # 6. HistGradientBoostingClassifier (native NaN + categorical)
         print(f"  [{target_mode} | {fe_ver}] Tuning HistGBR...", flush=True)
@@ -198,8 +200,8 @@ def run_track(target_mode: str, order: list[str]) -> tuple[pd.DataFrame, dict]:
         probs = est.predict_proba(X_tree_cat_te)
         metrics = evaluate_predictions(y_te, probs, n_classes)
         rows.append({"fe_version": fe_ver, "model": "HistGBR", "cv_logloss": cv_ll, "best_params": json.dumps(bp), **metrics})
-        if metrics["log_loss"] < best_bundle["log_loss"]:
-            best_bundle = {"log_loss": metrics["log_loss"], "model_name": "HistGBR", "fe_version": fe_ver, "est": est, "probs": probs, "y_te": y_te, "X_te": X_tree_cat_te, "feats": tree_feats, "is_tree": True}
+        if cv_ll < best_bundle["cv_logloss"]:
+            best_bundle = {"cv_logloss": cv_ll, "log_loss": metrics["log_loss"], "model_name": "HistGBR", "fe_version": fe_ver, "est": est, "probs": probs, "y_te": y_te, "X_te": X_tree_cat_te, "feats": tree_feats, "is_tree": True}
 
         # 7. XGBoost (native NaN + enable_categorical=True)
         print(f"  [{target_mode} | {fe_ver}] Tuning XGBoost...", flush=True)
@@ -216,8 +218,8 @@ def run_track(target_mode: str, order: list[str]) -> tuple[pd.DataFrame, dict]:
         probs = est.predict_proba(X_tree_cat_te)
         metrics = evaluate_predictions(y_te, probs, n_classes)
         rows.append({"fe_version": fe_ver, "model": "XGBoost", "cv_logloss": cv_ll, "best_params": json.dumps(bp), **metrics})
-        if metrics["log_loss"] < best_bundle["log_loss"]:
-            best_bundle = {"log_loss": metrics["log_loss"], "model_name": "XGBoost", "fe_version": fe_ver, "est": est, "probs": probs, "y_te": y_te, "X_te": X_tree_cat_te, "feats": tree_feats, "is_tree": True}
+        if cv_ll < best_bundle["cv_logloss"]:
+            best_bundle = {"cv_logloss": cv_ll, "log_loss": metrics["log_loss"], "model_name": "XGBoost", "fe_version": fe_ver, "est": est, "probs": probs, "y_te": y_te, "X_te": X_tree_cat_te, "feats": tree_feats, "is_tree": True}
 
         # 8. CatBoost (native cat_features + NaN)
         print(f"  [{target_mode} | {fe_ver}] Tuning CatBoost...", flush=True)
@@ -233,8 +235,8 @@ def run_track(target_mode: str, order: list[str]) -> tuple[pd.DataFrame, dict]:
         probs = est.predict_proba(X_tree_int_te)
         metrics = evaluate_predictions(y_te, probs, n_classes)
         rows.append({"fe_version": fe_ver, "model": "CatBoost", "cv_logloss": cv_ll, "best_params": json.dumps(bp), **metrics})
-        if metrics["log_loss"] < best_bundle["log_loss"]:
-            best_bundle = {"log_loss": metrics["log_loss"], "model_name": "CatBoost", "fe_version": fe_ver, "est": est, "probs": probs, "y_te": y_te, "X_te": X_tree_int_te, "feats": tree_feats, "is_tree": True}
+        if cv_ll < best_bundle["cv_logloss"]:
+            best_bundle = {"cv_logloss": cv_ll, "log_loss": metrics["log_loss"], "model_name": "CatBoost", "fe_version": fe_ver, "est": est, "probs": probs, "y_te": y_te, "X_te": X_tree_int_te, "feats": tree_feats, "is_tree": True}
 
     res_df = pd.DataFrame(rows).sort_values(["fe_version", "log_loss"]).reset_index(drop=True)
     return res_df, best_bundle
@@ -273,7 +275,7 @@ def main() -> None:
         }).sort_values("perm_importance_logloss", ascending=False).to_csv(
             RESULTS_DIR / f"feature_importance_best_{tag}.csv", index=False
         )
-        print(f"\n[BEST {tag.upper()}] {best['model_name']} on {best['fe_version']} | Test LogLoss={best['log_loss']:.4f}")
+        print(f"\n[BEST {tag.upper()} by CV] {best['model_name']} on {best['fe_version']} | CV LogLoss={best['cv_logloss']:.4f} | Test LogLoss={best['log_loss']:.4f}")
 
     print(f"\n[SAVED] All Issue #72 model benchmark deliverables in {RESULTS_DIR}")
 

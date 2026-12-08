@@ -1,6 +1,8 @@
 """Feature engineering, selection and transformation for the v6 asset-class model.
 Run:  python3 -I fe_v6.py --train <v6_train.csv> --test <v6_test.csv> --out .
-Rules: selection uses TRAIN years only (2015-2017) with forward-chaining folds; the test file is only transformed, never scored.
+Rules: selection uses TRAIN years only (2015-2017) with leave-one-year-out folds inside the
+train years (forward chaining is reported as an appendix check); the test file is only
+transformed, never scored. Run on v7 (leak-free anomalies) via run_all.py.
 """
 import argparse, json, warnings
 import numpy as np, pandas as pd, joblib
@@ -30,7 +32,8 @@ EXCLUDE = {
  'district_code':'identity: only 39 district-year weather values, lets a model memorise district-year (climate_zone and circle kept as coarser geography)',
  'district_name':'same as district_code',
  'reporting_date':'raw date: used only to derive features', 'account open date':'raw date: loan_age_days already given',
- 'insurance_start_date':'raw date: used only to derive features', 'insurance_end_date':'raw date: used only to derive features'}
+ 'insurance_start_date':'raw date: used only to derive features', 'insurance_end_date':'raw date: used only to derive features',
+ 'balance outstanding':'state at the reporting date; excluded by the Issue #72 feature rule (see FORBIDDEN_COLS in the tests), with its derivatives log_balance and utilisation, not left to redundancy pruning'}
 
 # ---------- Stage 2: engineered candidates ----------
 CROP_GROUP = {'rice':'cereal','maize':'cereal','finger_millet':'cereal','pearl_millet':'cereal','rabi_sorghum':'cereal',
@@ -64,13 +67,14 @@ y_all = tr['asset class'].map(ORDER.index).values; yr = tr.snapshot_year.values
 
 WX = [c for c in tr.columns if c.startswith('wx_')]
 BLOCKS = {
- 'loan_raw':['sanction amount','balance outstanding','rate_of_interest' if 'rate_of_interest' in tr else 'rate of interest','loan_age_days'],
- 'loan_eng':['log_sanction','log_balance','utilisation','loan_age_years','rate of interest'],
+ 'loan_raw':['sanction amount','rate_of_interest' if 'rate_of_interest' in tr else 'rate of interest','loan_age_days'],
+ 'loan_eng':['log_sanction','loan_age_years','rate of interest'],
  'ins_raw':['insured'], 'ins_eng':['ins_active','ins_days_to_expiry'],
  'yield_raw':['yield_anomaly_zscore'], 'yield_eng':['yield_shortfall','yield_surplus','shortfall_x_insured'],
  'wx_raw':WX, 'wx_comp':['heat_idx_kharif','rain_deficit_kharif','wet_extreme_kharif','ne_heat_idx','crop_win_rain_z','crop_win_tmax_z'],
  'geo':['climate_zone','circle'], 'crop_raw':['crop'], 'crop_eng':['crop_group','crop_model']}
-BLOCKS['loan_raw'] = ['sanction amount','balance outstanding','rate of interest','loan_age_days']
+# balance outstanding and its derivatives (log_balance, utilisation) are excluded by rule, see EXCLUDE
+BLOCKS['loan_raw'] = ['sanction amount','rate of interest','loan_age_days']
 CATS = {'climate_zone','circle','crop','crop_group','crop_model'}
 
 def prep(df, cols):

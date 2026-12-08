@@ -31,9 +31,17 @@ def main() -> int:
     _run("Verify v6 dataset", [py, str(ASSET_DIR / "v6_dataset" / "verify_v6.py")])
     _run("Verify v7 dataset", [py, str(ASSET_DIR / "v7_dataset" / "verify_v7.py")])
     if not args.quick:
-        _run("Feature engineering v2", [py, str(ASSET_DIR / "feature_engineering_v2" / "fe_v6_v2.py")])
+        v7 = ASSET_DIR / "v7_dataset" / "results"
+        _run("Feature engineering v1 (v7 data)", [
+            py, str(ASSET_DIR / "feature_engineering_v1" / "fe_v6.py"),
+            "--train", str(v7 / "synthetic_training_v7_train.csv"),
+            "--test", str(v7 / "synthetic_training_v7_test.csv"),
+            "--out", str(ASSET_DIR / "feature_engineering_v1"),
+        ])
+        _run("Feature engineering v2 (v7 data)", [py, str(ASSET_DIR / "feature_engineering_v2" / "fe_v6_v2.py")])
         _run("Train 5-class & 3-class benchmarks", [py, str(ASSET_DIR / "train1" / "train_benchmark.py")])
     _run("Generate p_g, confusion matrices & calibration", [py, str(ASSET_DIR / "train1" / "generate_issue72_deliverables.py")])
+    _run("Write benchmark report from results", [py, str(ASSET_DIR / "train1" / "write_benchmark_report.py")])
     _run("Run Issue #72 unit tests", [py, "-m", "unittest", "discover", "-s", str(ASSET_DIR / "train1" / "tests"), "-v"])
     print("\n[OK] All Issue #72 pipeline steps and tests passed.")
     return 0
