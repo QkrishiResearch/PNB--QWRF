@@ -17,3 +17,6 @@ __pycache__/
 # Issue 73 generated demonstration outputs
 /risk_layer/outputs/
 /risk_layer_test_output/
+
+# Generated v5 synthetic training datasets
+/financial_train_test_data/v5/

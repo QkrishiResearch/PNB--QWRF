@@ -399,13 +399,39 @@ def test_missing_sector_exclusion(tmp_path):
 
 
 def test_empty_portfolio_writes_empty_outputs(tmp_path):
-    portfolio = pd.DataFrame(columns=["pincode", "branch ID", "agri sector", "balance outstanding", "account number"])
+    portfolio = pd.DataFrame(
+        columns=[
+            "pincode",
+            "branch ID",
+            "agri sector",
+            "balance outstanding",
+            "account number",
+        ]
+    )
     geography = _basic_geography()
-    portfolio_path, geography_path = _write_inputs(tmp_path, portfolio, geography)
-    result = aggregate_exposure(portfolio_path, geography_path, tmp_path / "out")
+    portfolio_path, geography_path = _write_inputs(
+        tmp_path, portfolio, geography
+    )
+    output_dir = tmp_path / "out"
+
+    result = aggregate_exposure(portfolio_path, geography_path, output_dir)
+
     assert result["portfolio_rows"] == 0
     assert result["reconciliation_status"] == "pass"
-    assert (tmp_path / "out" / "exposure_reconciliation_v1.csv").exists()
+    assert (output_dir / "exposure_reconciliation_v1.csv").exists()
+
+    account_exposure_path = output_dir / "exposure_by_account_v1.csv"
+    assert account_exposure_path.exists()
+
+    account_exposure = pd.read_csv(account_exposure_path)
+    assert list(account_exposure.columns) == [
+        "account_ref",
+        "district",
+        "agri sector",
+        "branch ID",
+        "exposure_balance_outstanding",
+    ]
+    assert account_exposure.empty
 
 
 def test_basic_aggregation_output_files_schemas_and_types(tmp_path):
@@ -424,6 +450,7 @@ def test_basic_aggregation_output_files_schemas_and_types(tmp_path):
         "exposure_district_totals_v1.csv",
         "exposure_reconciliation_v1.csv",
         "exclusion_report_v1.csv",
+        "exposure_by_account_v1.csv",
     )
     assert all((output_dir / name).exists() for name in expected_files)
     assert result["portfolio_rows"] == 3
@@ -442,6 +469,20 @@ def test_basic_aggregation_output_files_schemas_and_types(tmp_path):
     assert pd.api.types.is_integer_dtype(agg["exposure_balance_outstanding"])
     assert pd.api.types.is_integer_dtype(agg["account_count"])
     assert int(agg["exposure_balance_outstanding"].sum()) == 1750
+
+    account_exposure = pd.read_csv(output_dir / "exposure_by_account_v1.csv")
+    assert list(account_exposure.columns) == [
+        "account_ref",
+        "district",
+        "agri sector",
+        "branch ID",
+        "exposure_balance_outstanding",
+    ]
+    assert len(account_exposure) == 3
+    assert account_exposure["account_ref"].notna().all()
+    assert account_exposure["account_ref"].ne("").all()
+    assert account_exposure["account_ref"].is_unique
+    assert int(account_exposure["exposure_balance_outstanding"].sum()) == 1750
 
     district_totals = pd.read_csv(output_dir / "exposure_district_totals_v1.csv")
     assert set(district_totals.columns) == {"district", "total_exposure"}
@@ -482,9 +523,15 @@ def test_aggregation_output_contains_no_pii(tmp_path):
         "exposure_district_totals_v1.csv",
         "exposure_reconciliation_v1.csv",
         "exclusion_report_v1.csv",
+        "exposure_by_account_v1.csv",
     ):
         frame = pd.read_csv(tmp_path / "out" / name)
-        assert not {"customer name", "customer ID", "account number", "borrowers address"} & set(frame.columns)
+        assert not {
+            "customer name",
+            "customer ID",
+            "account number",
+            "borrowers address",
+        } & set(frame.columns)
         file_text = (tmp_path / "out" / name).read_text(encoding="utf-8")
         for forbidden in forbidden_values:
             assert forbidden not in file_text
@@ -503,10 +550,15 @@ def test_missing_account_number_is_excluded_not_counted(tmp_path):
         {"account number": "", "pincode": "110001", "branch ID": "BR101", "agri sector": "Horticulture", "balance outstanding": "700"},
     ])
     portfolio_path, geography_path = _write_inputs(tmp_path, portfolio, _basic_geography(("110001",)))
-    result = aggregate_exposure(portfolio_path, geography_path, tmp_path / "out")
-    agg = pd.read_csv(tmp_path / "out" / "exposure_by_district_sector_branch_v1.csv")
+    output_dir = tmp_path / "out"
+    result = aggregate_exposure(portfolio_path, geography_path, output_dir)
+    agg = pd.read_csv(output_dir / "exposure_by_district_sector_branch_v1.csv")
+    account_exposure = pd.read_csv(output_dir / "exposure_by_account_v1.csv")
+
     assert int(agg["account_count"].sum()) == 1
     assert int(agg["exposure_balance_outstanding"].sum()) == 1000
+    assert len(account_exposure) == 1
+    assert int(account_exposure["exposure_balance_outstanding"].sum()) == 1000
     assert result["excluded_exposure_by_reason"] == {EXCLUDE_MISSING_ACCOUNT: 700}
     assert result["reconciliation_status"] == "pass"
 
@@ -522,11 +574,19 @@ def test_duplicate_account_number_excludes_every_copy_like_r2(tmp_path):
     rows[2]["account number"] = "UNIQUE"
     portfolio = _basic_portfolio(rows)
     portfolio_path, geography_path = _write_inputs(tmp_path, portfolio, _basic_geography(("110001",)))
-    result = aggregate_exposure(portfolio_path, geography_path, tmp_path / "out")
-    agg = pd.read_csv(tmp_path / "out" / "exposure_by_district_sector_branch_v1.csv")
+    output_dir = tmp_path / "out"
+    result = aggregate_exposure(portfolio_path, geography_path, output_dir)
+    agg = pd.read_csv(output_dir / "exposure_by_district_sector_branch_v1.csv")
+    account_exposure = pd.read_csv(output_dir / "exposure_by_account_v1.csv")
+
     assert int(agg["account_count"].sum()) == 1
     assert int(agg["exposure_balance_outstanding"].sum()) == 250
+    assert len(account_exposure) == 1
+    assert int(account_exposure["exposure_balance_outstanding"].sum()) == 250
     assert result["excluded_exposure_by_reason"] == {EXCLUDE_DUPLICATE_ACCOUNT: 1400}
     assert result["reconciliation_status"] == "pass"
-    excl = pd.read_csv(tmp_path / "out" / "exclusion_report_v1.csv")
-    assert excl["exclusion_reason"].tolist() == [EXCLUDE_DUPLICATE_ACCOUNT, EXCLUDE_DUPLICATE_ACCOUNT]
+    excl = pd.read_csv(output_dir / "exclusion_report_v1.csv")
+    assert excl["exclusion_reason"].tolist() == [
+        EXCLUDE_DUPLICATE_ACCOUNT,
+        EXCLUDE_DUPLICATE_ACCOUNT,
+    ]

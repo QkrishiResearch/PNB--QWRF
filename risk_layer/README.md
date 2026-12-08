@@ -1,4 +1,4 @@
-# R1: Exposure Aggregation by District, Agri Sector, and Branch ID
+﻿# R1: Exposure Aggregation by District, Agri Sector, and Branch ID
 
 ## Purpose
 
@@ -12,36 +12,36 @@ This is **synthetic portfolio analysis** and is **not validated against real PNB
 
 - **5,000 rows** of loan account data
 - Relevant fields per row:
-  - `pincode` — 6-digit postal code used for district lookup
-  - `balance outstanding` — exposure measure in rupees (integer, **not** `sanction amount`)
-  - `branch ID` — e.g. `BR101`
-  - `agri sector` — e.g. `Horticulture`, `Farm Mechanization`, `Crop Production`, `Non-Agri`, `Irrigation`
-  - `account number` — used for keyed pseudonymisation (HMAC-SHA256, first 16 hex chars; see below)
-  - `customer ID`, `customer name`, `borrowers address` — **excluded from all outputs** (PII)
+  - `pincode` â€” 6-digit postal code used for district lookup
+  - `balance outstanding` â€” exposure measure in rupees (integer, **not** `sanction amount`)
+  - `branch ID` â€” e.g. `BR101`
+  - `agri sector` â€” e.g. `Horticulture`, `Farm Mechanization`, `Crop Production`, `Non-Agri`, `Irrigation`
+  - `account number` â€” used for keyed pseudonymisation (HMAC-SHA256, first 16 hex chars; see below)
+  - `customer ID`, `customer name`, `borrowers address` â€” **excluded from all outputs** (PII)
 
 ### Geography Master (`geography_master_v1.csv`)
 
 - **19,300 entries** mapping pincodes to districts
 - Columns relevant to R1:
-  - `pincode` — 6-digit string
-  - `mapping_status` — one of: `mapped`, `outside_project_scope`, `ambiguous_district`, `ambiguous_state`
-  - `district_code` — integer 502–523 (may be NaN for non-mapped pincodes)
-  - `canonical_district_name` — district name string
-  - `state_name`, `state_code`, `cluster_id`, `climate_zone` — not used in aggregation
+  - `pincode` â€” 6-digit string
+  - `mapping_status` â€” one of: `mapped`, `outside_project_scope`, `ambiguous_district`, `ambiguous_state`
+  - `district_code` â€” integer 502â€“523 (may be NaN for non-mapped pincodes)
+  - `canonical_district_name` â€” district name string
+  - `state_name`, `state_code`, `cluster_id`, `climate_zone` â€” not used in aggregation
 
 ## Aggregation Dimensions
 
 Output is grouped by the tuple **(district, agri sector, branch ID)** where:
 
-- **district** — derived from pincode via the geography master (`district_code` integer 502–523)
-- **agri sector** — the `agri sector` field from the portfolio
-- **branch ID** — the `branch ID` field from the portfolio
+- **district** â€” derived from pincode via the geography master (`district_code` integer 502â€“523)
+- **agri sector** â€” the `agri sector` field from the portfolio
+- **branch ID** â€” the `branch ID` field from the portfolio
 
 Rows are aggregated by summing `balance outstanding` within each group and counting the number of accounts.
 
 ## Exposure Measure
 
-- **`balance outstanding`** — the rupee amount is the exposure measure
+- **`balance outstanding`** â€” the rupee amount is the exposure measure
 - **`sanction amount`** is **never** used; doing so would produce incorrect results
 - Aggregated totals are sums of `balance outstanding` only
 
@@ -98,17 +98,28 @@ All CSVs are written to the directory supplied through the required `output_dir`
 - Reconciliation of portfolio total vs aggregated total
 - Columns: `metric`, `value`, `status`, `detail`
 - Includes:
-  - `aggregated_exposure_total` — sum of all valid aggregated exposure
-  - `source_portfolio_total_balance_outstanding` — sum of all parseable source balances, including excluded balances
-  - Per-exclusion‑reason breakdown rows (e.g. `excluded_negative_balance`)
+  - `aggregated_exposure_total` â€” sum of all valid aggregated exposure
+  - `source_portfolio_total_balance_outstanding` â€” sum of all parseable source balances, including excluded balances
+  - Per-exclusionâ€‘reason breakdown rows (e.g. `excluded_negative_balance`)
   - Status: `pass` when totals match, `fail` otherwise
 
 ### 4. `exclusion_report_v1.csv`
 
 - One row per excluded account
 - Columns: `pincode`, `account_ref`, `exclusion_reason`
-- `account_ref` is the keyed HMAC-SHA256 first‑16‑hex pseudonym (not the original account number)
+- `account_ref` is the keyed HMAC-SHA256 firstâ€‘16â€‘hex pseudonym (not the original account number)
 - No PII columns (no customer name, ID, or address)
+
+### 5. `exposure_by_account_v1.csv`
+
+- One row per valid, unique account included in the R1 exposure aggregation
+- Columns: `account_ref`, `district`, `agri sector`, `branch ID`, `exposure_balance_outstanding`
+- `account_ref` is the keyed HMAC-SHA256 first-16-hex pseudonym, not the original account number
+- `exposure_balance_outstanding` is the account-level outstanding exposure in integer rupees
+- Original account numbers, customer IDs, names, addresses, and pincodes are not included in this file
+- Accounts excluded by R1 validation, including missing or duplicate account numbers, do not appear
+- The sum of account-level exposure should reconcile with the valid aggregated exposure total
+- This output supports downstream account-level risk modelling (R5); it is not a credit-risk score or lending decision
 
 ## How to Run
 
@@ -218,3 +229,12 @@ Run the command above to validate the current implementation. The tests use synt
 ---
 
 > **Disclaimer**: This module processes a synthetic dataset generated for development purposes. It does not represent validated financial analysis of actual Punjab National Bank (PNB) customer data. All figures, exclusion counts, and reconciliation results apply solely to the synthetic portfolio.
+
+### R5 implementation notes (Issue #75 fix pass)
+- R1 exposure is joined by verified unique ccount_ref before feature construction/prediction when exposure_by_account_v1.csv is supplied; unmatched/missing/duplicate refs fail loudly (no silent zero fill).
+- outstanding_exposure from the joined R1 export is included in the model feature matrix.
+- Model selection is recorded in
+isk_score_config_v1.json: logistic regression selected before test scoring for interpretability/stable calibrated probabilities; gradient-boosted metrics are comparison-only (	est_set_used_for_selection=false).
+- Per-account contributions are linear log-odds components from the base logistic model over transformed features (includes preprocessing/one-hot/scaling); for calibrated logistic this is a pre-calibration approximation. The method is recorded per row/config; unsupported models report unavailable (never empty {}).
+- #52 splitter API is fold/audit-oriented; R5 enforces the same 2015-2017/2018-2019 temporal separation contract explicitly.
+- #72 p is used only when a verified upstream stress-probability column exists (absent in v5). #76 p_s is not fabricated/substituted. #73 insurance fields are used only when present in inputs.

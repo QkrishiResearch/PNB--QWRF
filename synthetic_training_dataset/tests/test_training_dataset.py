@@ -83,7 +83,8 @@ def test_split_sizes_close_to_config(built) -> None:
     frame, _ = built
     counts = frame["snapshot_year"].value_counts()
     for snap in CFG["snapshots"]:
-        assert abs(counts[snap["year"]] - snap["accounts"]) <= 15
+        # snapshot assignment must satisfy configured totals exactly
+        assert counts[snap["year"]] == snap["accounts"]
 
 
 def test_deterministic(inputs) -> None:
