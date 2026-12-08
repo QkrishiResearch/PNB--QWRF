@@ -172,19 +172,40 @@ def test_avoided_name_is_never_reused() -> None:
         },
     }
 
-    # The only base combination is avoided; generator must not reuse it.
+    # The only base combination is avoided. A suffixed variant such as
+    # "Ravi Kumar B" is still that name, so generation must fail clearly
+    # instead of reusing it.
+    with pytest.raises(ValueError, match="unique customer name"):
+        _build_customers(
+            np.random.default_rng(1),
+            cfg,
+            "Test District",
+            1,
+            ["500001"],
+            ["BR1"],
+            ["Test Branch"],
+            [1],
+            {"  RAVI   KUMAR "},
+        )
+
+
+def test_avoided_name_not_reused_when_alternatives_exist() -> None:
+    cfg = {
+        "customers_with_two_accounts_percent": 0,
+        "place_name_lists": {
+            "given_names": ["Ravi", "Sita"],
+            "surnames": ["Kumar"],
+            "house": ["Green House"],
+            "area": ["Main Road"],
+            "locality": ["Central Area"],
+        },
+        "city_of_district": {"Test District": "Test City"},
+    }
     customers, _ = _build_customers(
-        np.random.default_rng(1),
-        cfg,
-        "Test District",
-        1,
-        ["500001"],
-        ["BR1"],
-        ["Test Branch"],
-        [1],
-        {"  RAVI   KUMAR "},
+        np.random.default_rng(1), cfg, "Test District", 1,
+        ["500001"], ["BR1"], ["Test Branch"], [1], {"ravi kumar"},
     )
-    assert customers[0]["customer name"].casefold() != "ravi kumar"
+    assert not customers[0]["customer name"].casefold().startswith("ravi kumar")
 
 
 def test_exhausted_name_pool_raises_clear_error() -> None:

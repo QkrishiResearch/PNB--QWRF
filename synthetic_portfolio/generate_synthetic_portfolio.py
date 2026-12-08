@@ -189,9 +189,13 @@ def _build_customers(
             normalized_name = re.sub(
                 r"\s+", " ", name
             ).strip().casefold()
+            # The avoid list is checked on the two-part base name too, so adding
+            # a middle name or a letter suffix cannot reuse an avoided name.
+            base_name = f"{given} {surname}".strip().casefold()
 
             if (
                 normalized_name not in normalized_avoid_names
+                and base_name not in normalized_avoid_names
                 and normalized_name not in used_names
             ):
                 used_names.add(normalized_name)
@@ -203,7 +207,7 @@ def _build_customers(
             found = None
             if use_middle_name:
                 candidates = (
-                    f"{g} {m} {s}{suffix}"
+                    (f"{g} {m} {s}{suffix}", f"{g} {s}")
                     for suffix in suffixes
                     for g in given_names
                     for m in middle_names
@@ -211,14 +215,18 @@ def _build_customers(
                 )
             else:
                 candidates = (
-                    f"{g} {s}{suffix}"
+                    (f"{g} {s}{suffix}", f"{g} {s}")
                     for suffix in suffixes
                     for g in given_names
                     for s in surnames
                 )
-            for candidate in candidates:
+            for candidate, base in candidates:
                 normalized_name = re.sub(r"\s+", " ", candidate).strip().casefold()
-                if normalized_name not in normalized_avoid_names and normalized_name not in used_names:
+                if (
+                    normalized_name not in normalized_avoid_names
+                    and base.casefold() not in normalized_avoid_names
+                    and normalized_name not in used_names
+                ):
                     found = candidate
                     name = candidate
                     used_names.add(normalized_name)

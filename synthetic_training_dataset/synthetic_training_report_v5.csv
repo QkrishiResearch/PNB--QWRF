@@ -1,13 +1,13 @@
 section,key,value
 meta,label,SYNTHETIC - not PNB data
 meta,seed,2026
-meta,config_sha256,b45f0392c32e265d3a341c86672566547f60aeee2b570ba3f646c314745aaacf
+meta,config_sha256,183d5dc82a5baab8a04c1332ace428a8faf3ef28579896eef4ec72720f016d17
 meta,rows,11000
 meta,signal_variance_share,0.8821
 meta,noise_sd,0.25
 meta,anomaly_method,loyo
-file_sha256,synthetic_training_v5_train.csv,9e521229481e1b5c41072038ec0486355a8a963f8f3342932611a2396143d755
-file_sha256,synthetic_training_v5_test.csv,8e92fabd97da352bf78644d120b61cb31148638c69b1f784582d74da18fad074
+file_sha256,synthetic_training_v5_train.csv,7d5e280554914d93c2c8566234a570715e4c6c108c53e3c57de2d493615b9845
+file_sha256,synthetic_training_v5_test.csv,804192f9655c1549e9c345217561497830bf275eaec00b857482354841a2deb4
 rows_by_split,train,10000
 rows_by_split,test,1000
 asset_class_by_split,test | NPA,160

@@ -331,3 +331,94 @@ def test_contributions_are_meaningful_not_empty():
     parsed = json.loads(scored["contributions"].iloc[0])
     assert isinstance(parsed, dict) and len(parsed) > 5
     assert scored["contribution_method"].iloc[0] != "unavailable_unsupported_model"
+
+
+# ---------------------------------------------------------------------------
+# Review fixes
+# ---------------------------------------------------------------------------
+from risk_layer.trained_risk_score import (  # noqa: E402
+    INVALID_INSURANCE_STATUS,
+    r2_insurance_status,
+    stress_labels,
+)
+
+
+def _ins_row(flag, start, end, reporting="2026-10-31"):
+    return pd.Series({
+        "crop_insurance_available": flag,
+        "insurance_start_date": start,
+        "insurance_end_date": end,
+        "reporting_date": reporting,
+    })
+
+
+@pytest.mark.parametrize(
+    ("flag", "start", "end", "expected"),
+    [
+        ("Y", "2026-01-01", "2026-10-31", "expired"),            # end on reporting date: R2 says expired
+        ("Y", "2026-01-01", "2026-11-20", "expiring_within_30_days"),
+        ("Y", "2026-01-01", "2027-06-30", "insured_active"),
+        ("Y", "2027-01-01", "2027-06-30", "pending"),
+        ("N", "", "", "uninsured"),
+        ("Y", "", "2026-12-31", INVALID_INSURANCE_STATUS),      # missing start: not "uninsured"
+        ("", "", "", INVALID_INSURANCE_STATUS),                 # blank flag: invalid, as in R2
+        ("Y", "2026-12-01", "2026-11-01", INVALID_INSURANCE_STATUS),
+    ],
+)
+def test_insurance_status_matches_r2_rules(flag, start, end, expected):
+    assert r2_insurance_status(_ins_row(flag, start, end)) == expected
+
+
+def test_invalid_insurance_gap_is_missing_not_zero():
+    frame = _frame()
+    frame.loc[0, "insurance_start_date"] = ""
+    features, _ = build_features(frame)
+    assert pd.isna(features.loc[0, "insurance_gap"])
+
+
+def test_missing_labels_raise_instead_of_becoming_non_stress():
+    frame = _frame()
+    frame.loc[1, "asset class"] = None
+    with pytest.raises(ValueError, match="missing asset class"):
+        stress_labels(frame)
+    with pytest.raises(ValueError, match="y_stress"):
+        stress_labels(pd.DataFrame({"y_stress": [1, None]}))
+
+
+def test_upstream_probability_is_not_a_feature():
+    frame = _frame()
+    frame["p"] = [0.1, 0.9, 0.8, 0.2, 0.7]
+    frame["scenario_adjusted_stress"] = [0.1, 0.9, 0.8, 0.2, 0.7]
+    _, names = build_features(frame)
+    assert "p" not in names and "scenario_adjusted_stress" not in names
+
+
+def test_pipeline_reports_shipped_calibrated_model_and_honest_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("QWRF_PSEUDONYM_KEY", "test-only-key-0123456789abcdef")
+    rows = []
+    for year in [2015, 2016, 2017, 2018, 2019]:
+        for i in range(30):
+            stress = 1 if i % 4 == 0 else 0
+            rows.append({
+                "snapshot_year": year, "reporting_date": f"{year}-10-31",
+                "asset class": "NPA" if stress else "Standard", "district_code": 501 + i % 2,
+                "agri sector": "Crop Production", "balance outstanding": 100000 + i * 100,
+                "rate of interest": 10.0 + stress, "crop_insurance_available": "N" if stress else "Y",
+                "insurance_start_date": "" if stress else f"{year}-01-01",
+                "insurance_end_date": "" if stress else f"{year}-12-31",
+                "account number": f"ACC{year}{i:03d}",
+            })
+    df = pd.DataFrame(rows)
+    train_path = tmp_path / "synthetic_training_v5_train.csv"
+    test_path = tmp_path / "synthetic_training_v5_test.csv"
+    df[df["snapshot_year"] <= 2017].to_csv(train_path, index=False)
+    df[df["snapshot_year"] >= 2018].to_csv(test_path, index=False)
+    run_risk_pipeline(train_path, test_path, output_dir=tmp_path / "out")
+    metrics = json.loads((tmp_path / "out" / "risk_model_metrics_v1.json").read_text())
+    config = json.loads((tmp_path / "out" / "risk_score_config_v1.json").read_text())
+    assert "logistic_calibrated_shipped" in metrics
+    assert config["dataset_version"] == "v5"
+    assert len(config["input_files"]["train"]["sha256"]) == 64
+    assert config["model_selection"]["upstream_issue_72_used_test_set_for_selection"] is True
+    assert "test_set_used_for_selection" not in config["model_selection"]
+    assert "Relative bands" in config["priority_class_definition"]

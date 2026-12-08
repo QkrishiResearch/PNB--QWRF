@@ -136,12 +136,20 @@ def load_crop_table(path: Path, years: list[int]) -> pd.DataFrame:
 
 # ---------------------------------------------------------------------- assignment
 def assign_snapshots(
-    frame: pd.DataFrame, snapshots: list[dict], rng: np.random.Generator
+    frame: pd.DataFrame,
+    snapshots: list[dict],
+    rng: np.random.Generator,
+    exact_totals: bool = False,
 ) -> pd.Series:
     """Assign each customer (all of their accounts) to one snapshot year.
 
     Stratified by district so every district has the same year shares.
-    Deterministic global reconciliation keeps configured total snapshot counts.
+
+    When ``exact_totals`` is True (config key ``exact_snapshot_totals``), a
+    deterministic global pass then moves whole customers between years until
+    the configured totals are met exactly. That pass works across districts, so
+    per-district shares can drift by a few customers. It is off by default so
+    configs v2-v4, including the approved v3, keep their original assignment.
     """
     shares = {s["year"]: float(s["accounts"]) for s in snapshots}
     target_total = {int(s["year"]): int(s["accounts"]) for s in snapshots}
@@ -157,6 +165,9 @@ def assign_snapshots(
             year = max(remaining, key=lambda y: (remaining[y], -y))
             year_of[cust] = year
             remaining[year] -= size
+
+    if not exact_totals:
+        return frame["customer ID"].map(year_of).astype(int)
 
     # Global reconciliation to exact configured totals (deterministic).
     cust_size = frame.groupby("customer ID").size().to_dict()
@@ -409,7 +420,9 @@ def build_dataset(
     rng = np.random.default_rng(seed + 1)
 
     snapshots = cfg["snapshots"]
-    frame["snapshot_year"] = assign_snapshots(frame, snapshots, rng)
+    frame["snapshot_year"] = assign_snapshots(
+        frame, snapshots, rng, exact_totals=bool(cfg.get("exact_snapshot_totals", False))
+    )
     split_of = {s["year"]: s["split"] for s in snapshots}
     frame["split"] = frame["snapshot_year"].map(split_of)
     frame["reporting_date"] = frame["snapshot_year"].astype(str) + "-" + cfg["reporting_month_day"]

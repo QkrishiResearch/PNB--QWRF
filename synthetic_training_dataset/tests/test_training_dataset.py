@@ -83,7 +83,16 @@ def test_split_sizes_close_to_config(built) -> None:
     frame, _ = built
     counts = frame["snapshot_year"].value_counts()
     for snap in CFG["snapshots"]:
-        # snapshot assignment must satisfy configured totals exactly
+        # default (stratified) assignment stays within a few accounts of config
+        assert abs(counts[snap["year"]] - snap["accounts"]) <= 15
+
+
+def test_exact_snapshot_totals_opt_in(inputs) -> None:
+    reference, weather, crops, zones = inputs
+    cfg = dict(CFG, exact_snapshot_totals=True)
+    frame, _ = build_dataset(cfg, BASE, reference, CODES, weather, crops, zones)
+    counts = frame["snapshot_year"].value_counts()
+    for snap in cfg["snapshots"]:
         assert counts[snap["year"]] == snap["accounts"]
 
 

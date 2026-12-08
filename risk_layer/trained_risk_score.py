@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
-import os
 import re
 from pathlib import Path
 from typing import Iterable
@@ -29,6 +27,13 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.ensemble import GradientBoostingClassifier
 
+from risk_layer.exposure_aggregation import (
+    IRULE_30DAY_WINDOW,
+    _classify_insurance,
+    _pseudonymise_account,
+    _validate_insurance_record,
+)
+
 
 TARGET_DEFINITION = "y_stress = 1 if asset class is SMA 2 or NPA, otherwise 0"
 IDENTIFIER_COLUMNS = {
@@ -51,15 +56,85 @@ FORBIDDEN_PII_OUTPUT = {
 
 
 def pseudonymise_account(account_number: object) -> str:
-    """Create a keyed HMAC-SHA256 account_ref; no account value is retained."""
-    value = "" if account_number is None or pd.isna(account_number) else str(account_number).strip()
-    if not value:
+    """Keyed HMAC-SHA256 account_ref, using the single R1/R2 implementation.
+
+    Missing values (None/NaN) map to an empty reference instead of hashing "nan".
+    """
+    if account_number is None or (not isinstance(account_number, str) and pd.isna(account_number)):
         return ""
-    key = os.environ.get("QWRF_PSEUDONYM_KEY", "")
-    if len(key.encode("utf-8")) < 16:
-        raise RuntimeError("QWRF_PSEUDONYM_KEY must be set to at least 16 bytes")
-    digest = hmac.new(key.encode("utf-8"), value.encode("utf-8"), hashlib.sha256)
-    return digest.hexdigest()[:16]
+    return _pseudonymise_account(str(account_number))
+
+
+INSURANCE_GAP_STATUSES = {"uninsured", "expired", "pending", "expiring_within_30_days"}
+INVALID_INSURANCE_STATUS = "invalid_insurance_record"
+
+
+def _text(value: object) -> str:
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return ""
+    return str(value).strip()
+
+
+def r2_insurance_status(row: pd.Series) -> str:
+    """Classify one row with the R2 rules, so R5 and R2 never disagree.
+
+    Records that R2 would reject (blank flag, missing or invalid dates, start
+    after end, invalid reporting date) get ``invalid_insurance_record`` instead
+    of being treated as uninsured.
+    """
+    flag = _text(row.get("crop_insurance_available"))
+    start = _text(row.get("insurance_start_date"))
+    end = _text(row.get("insurance_end_date"))
+    reporting = _text(row.get("reporting_date"))
+    if _validate_insurance_record(flag, start, end) is not None:
+        return INVALID_INSURANCE_STATUS
+    status, _ = _classify_insurance(flag, start, end, reporting, IRULE_30DAY_WINDOW)
+    return status if status is not None else INVALID_INSURANCE_STATUS
+
+
+def stress_labels(frame: pd.DataFrame) -> pd.Series:
+    """Return y_stress (SMA 2 or NPA) and refuse missing labels instead of imputing 0."""
+    if "asset class" in frame.columns:
+        raw = frame["asset class"]
+        missing = raw.isna() | raw.astype(str).str.strip().eq("")
+        if missing.any():
+            raise ValueError(f"{int(missing.sum())} rows have a missing asset class; labels are never imputed")
+        return raw.astype(str).str.strip().isin(["SMA 2", "NPA"]).astype(int)
+    if "y_stress" in frame.columns:
+        values = pd.to_numeric(frame["y_stress"], errors="coerce")
+        if values.isna().any() or not values.isin([0, 1]).all():
+            raise ValueError("y_stress must be 0 or 1 on every row; labels are never imputed")
+        return values.astype(int)
+    raise ValueError("Training data lacks asset class or y_stress")
+
+
+def binary_metrics(y_true: pd.Series, probability: np.ndarray) -> dict:
+    """Threshold and probability metrics for one model on one evaluation set."""
+    probability = np.asarray(probability, dtype=float)
+    pred = (probability >= 0.5).astype(int)
+    cm = confusion_matrix(y_true, pred, labels=[0, 1])
+    precision, recall, f1, _ = precision_recall_fscore_support(
+        y_true, pred, labels=[0, 1], average="binary", zero_division=0
+    )
+    roc = None
+    pr_auc = None
+    if len(np.unique(y_true)) > 1:
+        roc = float(roc_auc_score(y_true, probability))
+        pr_auc = float(average_precision_score(y_true, probability))
+    return {
+        "brier_score": float(brier_score_loss(y_true, probability)),
+        "log_loss": float(log_loss(y_true, probability, labels=[0, 1])),
+        "roc_auc": roc,
+        "pr_auc": pr_auc,
+        "accuracy_at_0_5": float(accuracy_score(y_true, pred)),
+        "precision_at_0_5": float(precision),
+        "recall_at_0_5": float(recall),
+        "f1_at_0_5": float(f1),
+        "confusion_matrix_labels": ["non_stress_0", "stress_1"],
+        "confusion_matrix": cm.tolist(),
+        "positive_rate": float(np.mean(y_true)),
+        "predicted_positive_rate_at_0_5": float(np.mean(pred)),
+    }
 
 
 def source_row_fingerprint(row: pd.Series, columns: Iterable[str] | None = None) -> str:
@@ -111,19 +186,18 @@ def build_features(frame: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     df = frame.copy()
     df.columns = [str(c).strip() for c in df.columns]
 
-    insurance_status: pd.Series | None = None
-    if "insurance_start_date" in df and "insurance_end_date" in df:
-        reporting = pd.to_datetime(df.get("reporting_date"), errors="coerce")
-        start = pd.to_datetime(df["insurance_start_date"], errors="coerce")
-        end = pd.to_datetime(df["insurance_end_date"], errors="coerce")
-        insurance_status = pd.Series("uninsured", index=df.index)
-        insured = df.get("crop_insurance_available", pd.Series("N", index=df.index)).astype(str).str.upper().eq("Y")
-        insurance_status = insurance_status.mask(insured & (end >= reporting) & (start <= reporting), "insured_active")
-        insurance_status = insurance_status.mask(insured & (end < reporting), "expired")
-        insurance_status = insurance_status.mask(insured & (start > reporting), "pending")
-        df["insurance_status"] = insurance_status
-        df["insurance_gap"] = (~insured).astype(int)
-        df["insurance_expired"] = (insurance_status == "expired").astype(int)
+    insurance_columns = {"crop_insurance_available", "insurance_start_date", "insurance_end_date"}
+    if insurance_columns <= set(df.columns):
+        status = df.apply(r2_insurance_status, axis=1).astype(str)
+        df["insurance_status"] = status
+        # Gap = roadmap coverage-gap statuses. Invalid records stay missing (NaN)
+        # so the imputer's missing indicator carries them; they are not "no gap".
+        gap = status.isin(INSURANCE_GAP_STATUSES).astype(float)
+        gap[status == INVALID_INSURANCE_STATUS] = np.nan
+        df["insurance_gap"] = gap
+        expired = (status == "expired").astype(float)
+        expired[status == INVALID_INSURANCE_STATUS] = np.nan
+        df["insurance_expired"] = expired
 
     excluded = IDENTIFIER_COLUMNS | LEAKAGE_COLUMNS
     numeric_aliases = {
@@ -140,7 +214,7 @@ def build_features(frame: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
             df[alias] = pd.to_numeric(df[source], errors="coerce")
 
     eligible = set([
-        "p", "scenario_adjusted_stress", "outstanding_exposure", "district_code",
+        "outstanding_exposure", "district_code",
         "district", "zone", "climate_zone", "agri_sector", "agri sector",
         "facility_type", "facility type", "scheme_code", "scheme code",
         "crop", "yield_anomaly_zscore", "loan_age_days", "interest_rate",
@@ -215,14 +289,8 @@ def train_and_compare(train: pd.DataFrame, test: pd.DataFrame) -> dict:
     """Train logistic and gradient-boosted models only on training data."""
     X_train_raw, features = build_features(train)
     X_test_raw, _ = build_features(test)
-    if "asset class" in train:
-        y_train = train["asset class"].astype(str).isin(["SMA 2", "NPA"]).astype(int)
-        y_test = test["asset class"].astype(str).isin(["SMA 2", "NPA"]).astype(int)
-    elif "y_stress" in train:
-        y_train = pd.to_numeric(train["y_stress"], errors="coerce").fillna(0).astype(int)
-        y_test = pd.to_numeric(test["y_stress"], errors="coerce").fillna(0).astype(int)
-    else:
-        raise ValueError("Training data lacks asset class or y_stress")
+    y_train = stress_labels(train)
+    y_test = stress_labels(test)
 
     results = {}
     logistic = make_pipeline(X_train_raw, "logistic")
@@ -234,55 +302,30 @@ def train_and_compare(train: pd.DataFrame, test: pd.DataFrame) -> dict:
     boosted_prob = boosted.predict_proba(X_test_raw)[:, 1]
 
     def metrics(probability: np.ndarray) -> dict:
-        pred = (np.asarray(probability) >= 0.5).astype(int)
-        cm = confusion_matrix(y_test, pred, labels=[0, 1])
-        precision, recall, f1, _ = precision_recall_fscore_support(
-            y_test, pred, labels=[0, 1], average="binary", zero_division=0
-        )
-        roc = None
-        pr_auc = None
-        if len(np.unique(y_test)) > 1:
-            try:
-                roc = float(roc_auc_score(y_test, probability))
-            except Exception:
-                roc = None
-            try:
-                pr_auc = float(average_precision_score(y_test, probability))
-            except Exception:
-                pr_auc = None
-        return {
-            "brier_score": float(brier_score_loss(y_test, probability)),
-            "log_loss": float(log_loss(y_test, probability, labels=[0, 1])),
-            "roc_auc": roc,
-            "pr_auc": pr_auc,
-            "accuracy_at_0_5": float(accuracy_score(y_test, pred)),
-            "precision_at_0_5": float(precision),
-            "recall_at_0_5": float(recall),
-            "f1_at_0_5": float(f1),
-            "confusion_matrix_labels": ["non_stress_0", "stress_1"],
-            "confusion_matrix": cm.tolist(),
-            "positive_rate": float(np.mean(y_test)),
-            "predicted_positive_rate_at_0_5": float(np.mean(pred)),
-        }
+        return binary_metrics(y_test, probability)
 
     results["logistic"] = {"probabilities": logistic_prob, "metrics": metrics(logistic_prob), "model": logistic}
     results["gradient_boosted"] = {"probabilities": boosted_prob, "metrics": metrics(boosted_prob), "model": boosted}
 
-    # Fixed-weight baseline (transparent, not trained). Uses only available safe inputs.
+    # Fixed-weight baseline (transparent, not trained). Scaling statistics come
+    # from the training split only, so the test set never shapes the baseline.
     fixed = pd.Series(0.5, index=test.index, dtype=float)
     fixed_parts = []
     if "crop_insurance_available" in test.columns:
         fixed_parts.append((~test["crop_insurance_available"].astype(str).str.upper().eq("Y")).astype(float) * 0.2)
     for col in ["rate of interest", "interest_rate"]:
-        if col in test.columns:
+        if col in test.columns and col in train.columns:
+            ref = pd.to_numeric(train[col], errors="coerce")
             v = pd.to_numeric(test[col], errors="coerce")
-            denom = (v.max() - v.min()) if pd.notna(v.max()) and pd.notna(v.min()) and v.max() > v.min() else 1.0
-            fixed_parts.append(((v - v.min()) / denom).fillna(0.5).clip(0, 1) * 0.2)
+            lo, hi = ref.min(), ref.max()
+            denom = (hi - lo) if pd.notna(lo) and pd.notna(hi) and hi > lo else 1.0
+            fixed_parts.append(((v - lo) / denom).fillna(0.5).clip(0, 1) * 0.2)
             break
     for col in ["balance outstanding", "outstanding_exposure"]:
-        if col in test.columns:
+        if col in test.columns and col in train.columns:
+            ref = pd.to_numeric(train[col], errors="coerce")
             v = pd.to_numeric(test[col], errors="coerce")
-            vmax = float(v.max()) if pd.notna(v.max()) and float(v.max()) > 0 else 1.0
+            vmax = float(ref.max()) if pd.notna(ref.max()) and float(ref.max()) > 0 else 1.0
             fixed_parts.append((v / vmax).fillna(0.5).clip(0, 1) * 0.1)
             break
     if fixed_parts:
@@ -293,9 +336,13 @@ def train_and_compare(train: pd.DataFrame, test: pd.DataFrame) -> dict:
     results["fixed_weight_baseline"] = {"probabilities": fixed.to_numpy(dtype=float), "metrics": metrics(fixed.to_numpy(dtype=float)), "model": None}
 
     if "p" in test.columns:
+        # Upstream (#72) stress probability, evaluated as a comparison only; it is
+        # never a model feature. Gaps are filled from the TRAIN median when known.
         p_baseline = pd.to_numeric(test["p"], errors="coerce")
-        if p_baseline.notna().any():
-            p_baseline = p_baseline.fillna(float(p_baseline.median()))
+        train_p = pd.to_numeric(train["p"], errors="coerce") if "p" in train.columns else pd.Series(dtype=float)
+        if p_baseline.notna().any() and (p_baseline.notna().all() or train_p.notna().any()):
+            if not p_baseline.notna().all():
+                p_baseline = p_baseline.fillna(float(train_p.median()))
             results["p_only_baseline"] = {"probabilities": p_baseline.to_numpy(dtype=float), "metrics": metrics(p_baseline.to_numpy(dtype=float)), "model": None}
 
     rng = np.random.default_rng(2026)
@@ -511,6 +558,16 @@ def aggregate_risk_by_group(account_scores: pd.DataFrame, group_columns: Iterabl
     )
 
 
+def _sha256_file(path: str | Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _dataset_version(train_path: str | Path, test_path: str | Path) -> str:
+    """Infer the dataset version from file names; never hardcode it."""
+    found = {m.group(0) for p in (train_path, test_path) for m in re.finditer(r"v\d+", Path(p).name)}
+    return sorted(found)[0] if len(found) == 1 else "unknown (no single version tag in input file names)"
+
+
 def run_risk_pipeline(
     train_path: str | Path,
     test_path: str | Path,
@@ -573,15 +630,20 @@ def run_risk_pipeline(
                 )
 
     X_train, features = build_features(train)
-    y_train = (
-        train["asset class"].astype(str).isin(["SMA 2", "NPA"]).astype(int)
-        if "asset class" in train.columns
-        else pd.to_numeric(train["y_stress"], errors="coerce").fillna(0).astype(int)
-    )
-    results = train_and_compare(train, test if exposure is None else scoring_frame)
-    logistic = results["logistic"]["model"]
-    logistic.fit(X_train, y_train)
-    calibrated_model = calibrate_model(logistic, X_train, y_train)
+    y_train = stress_labels(train)
+    evaluation_frame = test if exposure is None else scoring_frame
+    results = train_and_compare(train, evaluation_frame)
+    calibrated_model = calibrate_model(make_pipeline(X_train, "logistic"), X_train, y_train)
+
+    # Evaluate the model that actually produces the scores (calibrated logistic),
+    # not only its uncalibrated parent.
+    X_eval, _ = build_features(evaluation_frame)
+    calibrated_prob = calibrated_model.predict_proba(X_eval)[:, 1]
+    results["logistic_calibrated_shipped"] = {
+        "probabilities": calibrated_prob,
+        "metrics": binary_metrics(stress_labels(evaluation_frame), calibrated_prob),
+        "model": calibrated_model,
+    }
 
     train_prob = calibrated_model.predict_proba(X_train)[:, 1]
     thresholds = fit_priority_thresholds(train_prob)
@@ -603,17 +665,36 @@ def run_risk_pipeline(
 
     config = {
         "target_definition": TARGET_DEFINITION,
-        "dataset_version": "v5 (Issue #72 currently uses synthetic v6 upstream; v6 is unavailable on this branch)",
+        "dataset_version": _dataset_version(train_path, test_path),
+        "input_files": {
+            "train": {"name": Path(train_path).name, "sha256": _sha256_file(train_path)},
+            "test": {"name": Path(test_path).name, "sha256": _sha256_file(test_path)},
+        },
+        "score_definition": (
+            "risk_score = 100 x calibrated P(SMA 2 or NPA) from the logistic model. "
+            "Insurance status, insurance gap and exposure enter as model features and "
+            "appear in the per-account contributions; they are not separately weighted "
+            "terms. This differs from the roadmap section 3.1 weighted-sum design, which "
+            "needs weights agreed with PNB."
+        ),
+        "priority_class_definition": (
+            "Relative bands from the training-split distribution of calibrated "
+            "probabilities: Low <= 50th percentile, Medium <= 75th, High <= 90th, "
+            "Critical above. By construction about 10% of training accounts are "
+            "Critical; the bands are ranks, not absolute risk levels."
+        ),
         "training_years": [2015, 2016, 2017],
         "test_years": [2018, 2019],
         "feature_list": features,
         "excluded_columns": sorted(IDENTIFIER_COLUMNS | LEAKAGE_COLUMNS),
         "model_type": "logistic_regression",
         "model_selection": {
-            "selected_model": "logistic_regression",
-            "selection_rule": "Selected before final test scoring for interpretability and stable calibrated probabilities; gradient-boosted comparison is reported on the fixed 2018-2019 test split but was not used for selection/tuning.",
-            "test_set_used_for_selection": False,
+            "selected_model": "logistic_regression (sigmoid-calibrated)",
+            "selection_rule": "Fixed before test scoring for interpretability and stable calibrated probabilities; gradient-boosted results are comparison-only and were not used for selection or tuning in this pipeline.",
+            "test_set_used_for_selection_in_this_pipeline": False,
+            "upstream_issue_72_used_test_set_for_selection": True,
         },
+        "evaluated_shipped_model": "logistic_calibrated_shipped",
         "model_parameters": {"max_iter": 2000, "random_state": 2026},
         "calibration_method": "sigmoid calibration via CalibratedClassifierCV with 3 training-only folds",
         "class_thresholds": thresholds,
@@ -623,10 +704,12 @@ def run_risk_pipeline(
         "limitations": [
             "Association does not establish causation.",
             "Not an RBI/PNB asset classification or validated real-world default predictor.",
-            "Issue #72 test-set model-selection limitation is documented upstream; this pipeline does not tune on test data.",
+            "Issue #72 selected its model on the test set; this pipeline does not tune on test data, but any upstream p inherits that limitation.",
+            "Upstream probabilities (p, scenario_adjusted_stress) are never used as features, to avoid stacking leakage; p is reported only as a comparison baseline.",
             "No account-level scenario-adjusted probability is constructed; p_s is unavailable.",
             "Scenario weights are design assumptions, not measured probabilities.",
-            "Missing values are explicitly handled with median/category missing indicators; they are not treated as zero.",
+            "Missing feature values are handled with median/category missing indicators; they are not treated as zero. Missing labels raise an error.",
+            "Insurance status follows the R2 rules exactly; records R2 rejects are kept as invalid_insurance_record, not counted as uninsured.",
             "If R1 exposure is supplied, it is joined by verified account_ref before feature construction; unmatched/duplicate refs fail loudly.",
         ],
     }

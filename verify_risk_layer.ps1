@@ -34,11 +34,15 @@ try {
 }
 
 # 3) Generate v5 dataset (deterministic, synthetic/public only)
-$train = "financial_train_test_data\v5\synthetic_training_v5_train.csv"
-$test = "financial_train_test_data\v5\synthetic_training_v5_test.csv"
+# Generate into a fresh temporary folder so this script never overwrites or
+# deletes a v5 copy you already have, and never rewrites the tracked report.
+$v5Dir = Join-Path ([System.IO.Path]::GetTempPath()) ("qwrf_verify_v5_" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $v5Dir | Out-Null
+$train = Join-Path $v5Dir "synthetic_training_v5_train.csv"
+$test = Join-Path $v5Dir "synthetic_training_v5_test.csv"
 try {
     $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-    & $pythonCmd synthetic_training_dataset\generate_training_dataset.py --config synthetic_training_dataset\synthetic_training_config_v5.json --weather-loyo weather_feature_engineering\weather_anomalies_v1.csv --yield-loyo yield_feature_engineering\yield_anomalies_v1.csv --pincode-reference address_expansion\pincode_reference_v1.csv --zone-map "District Climate Zonal Clustering\district_zone_map_v1.csv" --report-dir synthetic_training_dataset 2>&1 | ForEach-Object { $_.ToString() }
+    & $pythonCmd synthetic_training_dataset\generate_training_dataset.py --config synthetic_training_dataset\synthetic_training_config_v5.json --weather-loyo weather_feature_engineering\weather_anomalies_v1.csv --yield-loyo yield_feature_engineering\yield_anomalies_v1.csv --pincode-reference address_expansion\pincode_reference_v1.csv --zone-map "District Climate Zonal Clustering\district_zone_map_v1.csv" --outdir $v5Dir --report-dir $v5Dir 2>&1 | ForEach-Object { $_.ToString() }
     $ErrorActionPreference = $prev
     if ($LASTEXITCODE -ne 0) { Fail "v5 dataset generation failed" } else { Pass "v5 dataset generated" }
 } catch {
@@ -49,7 +53,10 @@ if ((Test-Path $train) -and (Test-Path $test)) {
     # 4) Run R1 exposure aggregation on generated synthetic test portfolio, then pass to R5
     $exposureOut = "risk_layer\outputs"
     try {
-        $env:QWRF_PSEUDONYM_KEY = if ($env:QWRF_PSEUDONYM_KEY) { $env:QWRF_PSEUDONYM_KEY } else { "verify-risk-layer-local-key-2026" }
+        # No default key: a key committed to Git would let anyone reverse the pseudonyms.
+        if (-not $env:QWRF_PSEUDONYM_KEY -or [System.Text.Encoding]::UTF8.GetByteCount($env:QWRF_PSEUDONYM_KEY) -lt 16) {
+            throw "QWRF_PSEUDONYM_KEY must be set to a secret of at least 16 bytes before running this script"
+        }
         $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
         & $pythonCmd -c @"
 import pandas as pd, os
@@ -66,7 +73,7 @@ portfolio = pd.concat([train[cols], test[cols]], ignore_index=True)
 portfolio_path = r'risk_layer\outputs\_tmp_portfolio_for_r1.csv'
 os.makedirs(r'risk_layer\outputs', exist_ok=True)
 portfolio.to_csv(portfolio_path, index=False)
-res = aggregate_exposure(portfolio_path, r'address_expansion\pincode_reference_v1.csv', r'risk_layer\outputs')
+res = aggregate_exposure(portfolio_path, r'geography_master\geography_master_v1.csv', r'risk_layer\outputs')
 print('r1_rows', res['portfolio_rows'])
 "@ 2>&1 | ForEach-Object { $_.ToString() }
         $ErrorActionPreference = $prev
@@ -142,19 +149,8 @@ print('account rows', len(d))
 
     # cleanup only temp portfolio created by this script
     if (Test-Path "risk_layer\outputs\_tmp_portfolio_for_r1.csv") { Remove-Item "risk_layer\outputs\_tmp_portfolio_for_r1.csv" -Force -ErrorAction SilentlyContinue }
-    # cleanup generated artifacts created by this verification run (known paths only)
-    $generatedV5 = @(
-        "financial_train_test_data\v5\synthetic_training_v5_train.csv",
-        "financial_train_test_data\v5\synthetic_training_v5_test.csv",
-        "financial_train_test_data\v5\Financial_data_PNB_SYNTHETIC_train.csv",
-        "financial_train_test_data\v5\Financial_data_PNB_SYNTHETIC_test.csv",
-        "financial_train_test_data\v5\synthetic_training_v5_data_dictionary.csv"
-    )
-    foreach ($g in $generatedV5) { if (Test-Path $g) { Remove-Item $g -Force -ErrorAction SilentlyContinue } }
-    if (Test-Path "financial_train_test_data\v5") {
-        $remaining = @(Get-ChildItem "financial_train_test_data\v5" -Force -ErrorAction SilentlyContinue)
-        if ($remaining.Count -eq 0) { Remove-Item "financial_train_test_data\v5" -Force -ErrorAction SilentlyContinue }
-    }
+    # cleanup: remove only the temporary v5 folder this run created
+    if (Test-Path $v5Dir) { Remove-Item $v5Dir -Recurse -Force -ErrorAction SilentlyContinue }
     $generatedOutputs = @(
         "risk_layer\outputs\risk_scores_by_account_v1.csv",
         "risk_layer\outputs\risk_summary_by_group_v1.csv",
