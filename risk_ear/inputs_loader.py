@@ -3,9 +3,17 @@ Step 1 (Read-Only Inputs) for Issue #74 (R3 / R4) in risk_ear/.
 
 Loads and validates all upstream inputs without modifying any upstream file:
   - R1 & R2 (#73): risk_layer.exposure_aggregation (aggregate_exposure, run_insurance_classification)
-  - M6 (#72):      github_repo/asset_class_forecast/train1/results/best_model_test_predictions_5class.csv
-  - M3 (#51):      github_repo/yield_forecast/results/production_forecast_v1.csv
-  - Geo (#42/#6):  github_repo/geography_master/geography_master_v1.csv
+  - Portfolio:     asset_class_forecast/v7_dataset/results/synthetic_training_v7_test.csv (#72 v7, leak-free)
+  - M6 (#72):      asset_class_forecast/train1/results/best_model_test_predictions_5class.csv
+  - M3 (#51):      yield_forecast/results/production_forecast_v1.csv
+  - Geo (#42/#6):  geography_master/geography_master_v1.csv
+
+The M6 prediction file carries no account key: #72 writes it in the row order of
+the v7 test portfolio. It is therefore linked by position, and the link is checked
+fail-closed (see `attach_m6_predictions`): same row count, unique account numbers,
+the full 996-label `y_true` sequence identical to the portfolio's `asset class`,
+valid probabilities. A prediction file from another dataset version (e.g. v6,
+85.9% label agreement) is rejected rather than silently misaligned.
 """
 from __future__ import annotations
 
@@ -14,11 +22,12 @@ from pathlib import Path
 import sys
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 RISK_EAR_DIR = Path(__file__).resolve().parent
 PARENT_ROOT = RISK_EAR_DIR.parent
-GITHUB_REPO = (PARENT_ROOT / "github_repo") if (PARENT_ROOT / "github_repo").exists() else PARENT_ROOT
+GITHUB_REPO = PARENT_ROOT  # repository root (risk_ear/ sits directly under it)
 
 if str(GITHUB_REPO) not in sys.path:
     sys.path.insert(0, str(GITHUB_REPO))
@@ -29,10 +38,64 @@ from risk_layer.exposure_aggregation import (  # noqa: E402
     run_insurance_classification,
 )
 
-DEFAULT_PORTFOLIO_PATH = GITHUB_REPO / "asset_class_forecast" / "v6_dataset" / "results" / "synthetic_training_v6_test.csv"
+DEFAULT_PORTFOLIO_PATH = GITHUB_REPO / "asset_class_forecast" / "v7_dataset" / "results" / "synthetic_training_v7_test.csv"
 DEFAULT_GEOGRAPHY_PATH = GITHUB_REPO / "geography_master" / "geography_master_v1.csv"
 DEFAULT_M6_PREDS_PATH = GITHUB_REPO / "asset_class_forecast" / "train1" / "results" / "best_model_test_predictions_5class.csv"
 DEFAULT_M3_PROD_PATH = GITHUB_REPO / "yield_forecast" / "results" / "production_forecast_v1.csv"
+
+
+M6_PROB_COLUMNS = ("prob_Standard", "prob_SMA 0", "prob_SMA 1", "prob_SMA 2", "prob_NPA")
+
+
+def attach_m6_predictions(portfolio: pd.DataFrame, m6_preds: pd.DataFrame) -> pd.DataFrame:
+    """Attach pseudonymised account_ref and M6 p_stress to the portfolio, fail-closed.
+
+    The #72 prediction file has no account key, only the test-set row order, so the
+    link is positional. It is accepted only when every check below holds.
+    """
+    if len(portfolio) != len(m6_preds):
+        raise ValueError(f"Portfolio ({len(portfolio)}) and M6 predictions ({len(m6_preds)}) row count mismatch.")
+    accounts = portfolio["account number"]
+    if accounts.isna().any() or accounts.astype(str).str.strip().eq("").any():
+        raise ValueError("Portfolio has missing account numbers; cannot pseudonymise and link M6 predictions.")
+    if not accounts.astype(str).str.strip().is_unique:
+        raise ValueError("Portfolio account numbers are not unique; positional M6 link would be ambiguous.")
+    mismatch = int((portfolio["asset class"].astype(str).to_numpy() != m6_preds["y_true"].astype(str).to_numpy()).sum())
+    if mismatch:
+        raise ValueError(
+            f"Portfolio asset class does not align row-for-row with M6 y_true ({mismatch} of {len(portfolio)} rows differ); "
+            "the prediction file was produced from a different portfolio version."
+        )
+    missing_cols = [c for c in (*M6_PROB_COLUMNS, "p_stress_sma2_npa") if c not in m6_preds.columns]
+    if missing_cols:
+        raise ValueError(f"M6 predictions missing columns: {missing_cols}")
+    probs = m6_preds[list(M6_PROB_COLUMNS)].to_numpy(dtype=float)
+    p_stress = m6_preds["p_stress_sma2_npa"].to_numpy(dtype=float)
+    if np.isnan(probs).any() or np.isnan(p_stress).any():
+        raise ValueError("M6 predictions contain missing probabilities.")
+    if (np.abs(probs.sum(axis=1) - 1.0) > 1e-6).any():
+        raise ValueError("M6 class probabilities do not sum to 1.")
+    if (np.abs(p_stress - (m6_preds["prob_SMA 2"].to_numpy(float) + m6_preds["prob_NPA"].to_numpy(float))) > 1e-9).any():
+        raise ValueError("M6 p_stress_sma2_npa is not P(SMA 2) + P(NPA).")
+
+    out = portfolio.copy()
+    out["account_ref"] = accounts.astype(str).str.strip().map(_pseudonymise_account)
+    out["p_stress_m6"] = p_stress
+    return out
+
+
+def baseline_production_1000_tons(m3: pd.DataFrame) -> pd.Series:
+    """Baseline (normal-yield) production on the *forecast* area, in 1000 tons.
+
+    predicted_area_1000_ha * baseline_mean_kg_per_ha / 1000. The forecast area is used,
+    not `area_1000_ha`, which is the realised target-year area and would leak outcome
+    data into a forward-looking shortfall. The shortfall is then purely a yield
+    shortfall against the historical baseline yield on the same forecast area.
+    Non-positive or missing forecast areas give NaN (no imputation).
+    """
+    area = m3["predicted_area_1000_ha"].astype(float)
+    base = area * m3["baseline_mean_kg_per_ha"].astype(float) / 1000.0
+    return base.where(area > 0)
 
 
 @dataclass(frozen=True)
@@ -85,13 +148,7 @@ def load_upstream_inputs(
     # 2. Load raw portfolio + attach pseudonymised account_ref + M6 p_stress (no PII retained downstream)
     raw_port = pd.read_csv(portfolio_path)
     m6_preds = pd.read_csv(m6_preds_path)
-    if len(raw_port) != len(m6_preds):
-        raise ValueError(f"Portfolio ({len(raw_port)}) and M6 predictions ({len(m6_preds)}) row count mismatch.")
-    if not (raw_port["asset class"].astype(str) == m6_preds["y_true"].astype(str)).all():
-        raise ValueError("Portfolio asset class does not align 1-to-1 with M6 y_true.")
-
-    raw_port["account_ref"] = raw_port["account number"].astype(str).str.strip().map(_pseudonymise_account)
-    raw_port["p_stress_m6"] = m6_preds["p_stress_sma2_npa"].to_numpy(dtype=float)
+    raw_port = attach_m6_predictions(raw_port, m6_preds)
 
     # Drop raw PII columns before returning bundle
     pii_cols = [c for c in ("customer ID", "customer name", "borrowers address", "account number") if c in raw_port.columns]
@@ -104,10 +161,7 @@ def load_upstream_inputs(
     if m3_prod_df.empty:
         raise ValueError(f"No rows found for m3_model={m3_model!r} in {m3_prod_path}")
 
-    # Baseline production in 1000 tons = historical area_1000_ha * baseline_mean_kg_per_ha / 1000
-    m3_prod_df["baseline_production_1000_tons"] = (
-        m3_prod_df["area_1000_ha"] * m3_prod_df["baseline_mean_kg_per_ha"] / 1000.0
-    )
+    m3_prod_df["baseline_production_1000_tons"] = baseline_production_1000_tons(m3_prod_df)
 
     return UpstreamInputBundle(
         portfolio_df=portfolio_safe,

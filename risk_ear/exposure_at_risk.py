@@ -74,9 +74,16 @@ def compute_residual_factors(cfg: dict[str, Any]) -> tuple[float, dict[str, floa
 
 
 def _shortfall_share(baseline: pd.Series, forecast: pd.Series) -> pd.Series:
+    """Production shortfall as a share of baseline, in [0, 1]; NaN when not computable.
+
+    Clipped at 1 because #51 scenario lower bounds can be negative production
+    (`production_scenario_range_low_flag_negative`), and a crop cannot lose more
+    than all of its production.
+    """
     valid = baseline.notna() & forecast.notna() & (baseline > 0)
     out = pd.Series(np.nan, index=baseline.index, dtype=float)
-    out.loc[valid] = np.maximum(0.0, (baseline.loc[valid] - forecast.loc[valid]) / baseline.loc[valid])
+    share = (baseline.loc[valid] - forecast.loc[valid]) / baseline.loc[valid]
+    out.loc[valid] = np.clip(share, 0.0, 1.0)
     return out
 
 

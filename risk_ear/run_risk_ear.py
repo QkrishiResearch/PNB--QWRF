@@ -1,9 +1,9 @@
 """
 One-command runner for Issue #74 (R3 Exposure at Risk + R4 District/Branch Summaries).
 
-Usage:
-    set QWRF_PSEUDONYM_KEY=<at-least-16-byte-secret>
-    python risk_ear/run_risk_ear.py
+Usage (from the repository root):
+    export QWRF_PSEUDONYM_KEY='<at-least-16-byte-secret>'   # PowerShell: $env:QWRF_PSEUDONYM_KEY = "..."
+    python3 risk_ear/run_risk_ear.py
 """
 from __future__ import annotations
 
