@@ -28,13 +28,18 @@ def build_scenario_set(weather_scenarios, insurance_scenarios=None):
         if abs(float(frame["weight"].sum()) - 1.0) > 1e-12:
             raise ValueError(f"{label} scenario weights must sum to one.")
 
+    # Columns both sides share (e.g. assumption_type, weight_basis) get explicit
+    # prefixes instead of pandas' ambiguous _x/_y suffixes.
+    shared = (set(weather.columns) & set(insurance.columns)) - {"scenario_id", "weight"}
     weather = weather.rename(columns={
         "scenario_id": "weather_scenario_id",
         "weight": "weather_weight",
+        **{c: f"weather_{c}" for c in shared},
     })
     insurance = insurance.rename(columns={
         "scenario_id": "insurance_scenario_id",
         "weight": "insurance_weight",
+        **{c: f"insurance_{c}" for c in shared},
     })
 
     weather["_join_key"] = 1
@@ -45,13 +50,16 @@ def build_scenario_set(weather_scenarios, insurance_scenarios=None):
         combined["weather_scenario_id"] + "__" +
         combined["insurance_scenario_id"]
     )
+    # Product weights assume weather and insurance outcomes are independent.
+    # In practice claim delays and exclusions may rise after severe events.
     combined["weight"] = (
         combined["weather_weight"] * combined["insurance_weight"]
     )
+    combined["independence_assumed"] = True
 
     # Exact duplicate-signature coalescing:
     # only rows with identical weather and insurance scenario IDs are merged.
-    # The current Cartesian product is unique, so all 24 rows are retained.
+    # The current Cartesian product is unique, so every row is retained.
     signature = ["weather_scenario_id", "insurance_scenario_id"]
     aggregations = {
         column: "first"

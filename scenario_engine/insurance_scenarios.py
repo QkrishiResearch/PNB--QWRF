@@ -1,8 +1,12 @@
-﻿"""C3 insurance scenarios based on the existing R2 classification.
+"""C3 insurance scenarios based on the existing R2 classification.
 
 No actual claim amounts, payout rates, or processing-time observations
 are available in R2. Payout and delay outcomes are therefore represented
 as explicitly uncalibrated scenario parameters.
+
+Scenarios are insurance outcomes (paid, paid late, excluded). Coverage
+status from R2 is a per-account fact, reported in a separate coverage-group
+table, and is never weighted as if it were uncertain.
 """
 
 from pathlib import Path
@@ -25,45 +29,47 @@ VALID_STATUSES = {
     "uninsured",
 }
 
-# These are design labels, not measured payout or delay probabilities.
+# C3 scenarios are uncertain insurance OUTCOMES for a loss event. Coverage
+# status is not a scenario: it is a known fact about each account (from R2) and
+# enters Problem A per account group (kappa_g). COVERAGE_GROUP_TREATMENT says how
+# each outcome applies to each coverage group.
+#
+# Weights are equal experimental design weights, not measured probabilities.
+# No claim, payout or processing-time data exist in R2.
 INSURANCE_SCENARIOS = [
     {
-        "scenario_id": "C3_ACTIVE_NORMAL",
-        "coverage_group": "active",
-        "payout_treatment": "coverage_indicated_claim_not_verified",
+        "scenario_id": "C3_PAYOUT_AS_COVERED",
+        "payout_treatment": "covered_claim_paid",
         "delay_days": 0,
-        "exclusion_treatment": "no_status_based_exclusion",
-        "weight": 0.25,
+        "exclusion_treatment": "no_exclusion",
+        "weight": 1 / 3,
         "assumption_type": "experimental_design_parameter",
     },
     {
-        "scenario_id": "C3_EXPIRING_DELAY",
-        "coverage_group": "expiring",
-        "payout_treatment": "coverage_requires_claim_verification",
-        "delay_days": 30,
-        "exclusion_treatment": "review_expiring_coverage",
-        "weight": 0.25,
-        "assumption_type": "experimental_design_parameter",
-    },
-    {
-        "scenario_id": "C3_PENDING_REVIEW",
-        "coverage_group": "pending",
-        "payout_treatment": "coverage_not_yet_active",
+        "scenario_id": "C3_PAYOUT_DELAYED",
+        "payout_treatment": "covered_claim_paid_late",
         "delay_days": 60,
-        "exclusion_treatment": "pending_coverage_review",
-        "weight": 0.25,
+        "exclusion_treatment": "no_exclusion",
+        "weight": 1 / 3,
         "assumption_type": "experimental_design_parameter",
     },
     {
-        "scenario_id": "C3_NO_ACTIVE_COVERAGE",
-        "coverage_group": "no_active_coverage",
-        "payout_treatment": "no_payout_assumed",
+        "scenario_id": "C3_CLAIM_EXCLUDED",
+        "payout_treatment": "no_payout",
         "delay_days": None,
-        "exclusion_treatment": "no_active_coverage",
-        "weight": 0.25,
+        "exclusion_treatment": "claim_excluded_or_rejected",
+        "weight": 1 / 3,
         "assumption_type": "experimental_design_parameter",
     },
 ]
+
+# How each outcome scenario applies to a coverage group.
+COVERAGE_GROUP_TREATMENT = {
+    "active": "outcome_scenario_applies",
+    "expiring": "outcome_scenario_applies_if_loss_before_expiry_claim_needs_verification",
+    "pending": "no_payout_in_any_scenario_coverage_not_yet_active",
+    "no_active_coverage": "no_payout_in_any_scenario",
+}
 
 
 def validate_insurance_data(data: pd.DataFrame) -> pd.DataFrame:
@@ -112,45 +118,48 @@ def classify_coverage(status: str) -> str:
     return mapping[status]
 
 
+def build_coverage_group_table(
+    insurance_data: pd.DataFrame,
+) -> pd.DataFrame:
+    """Count R2 accounts per coverage group and state how outcomes apply.
+
+    Aggregate only: no account references are exported.
+    """
+
+    frame = validate_insurance_data(insurance_data)
+    frame["coverage_group"] = frame["insurance_status"].map(classify_coverage)
+    total_records = len(frame)
+    rows = []
+    for group, treatment in COVERAGE_GROUP_TREATMENT.items():
+        count = int((frame["coverage_group"] == group).sum())
+        rows.append({
+            "coverage_group": group,
+            "outcome_treatment": treatment,
+            "record_count": count,
+            "record_share": count / total_records,
+            "total_classified_records": total_records,
+        })
+    return pd.DataFrame(rows)
+
+
 def build_insurance_scenarios(
     insurance_data: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Build aggregate C3 insurance scenarios without account-level output."""
+    """Build the C3 outcome scenarios, annotated with R2 provenance counts.
+
+    Aggregate only: no account references are exported.
+    """
 
     frame = validate_insurance_data(insurance_data)
-
-    frame["coverage_group"] = frame["insurance_status"].map(
-        classify_coverage
-    )
-
-    source_counts = (
-        frame["insurance_data_source"]
-        .value_counts()
-        .to_dict()
-    )
-
-    total_records = len(frame)
+    source_counts = frame["insurance_data_source"].value_counts().to_dict()
 
     rows = []
-
     for scenario in INSURANCE_SCENARIOS:
-        group = scenario["coverage_group"]
-
-        eligible_count = int(
-            (frame["coverage_group"] == group).sum()
-        )
-
         rows.append({
             **scenario,
-            "eligible_record_count": eligible_count,
-            "eligible_record_share": eligible_count / total_records,
-            "total_classified_records": total_records,
-            "synthetic_source_records": int(
-                source_counts.get("synthetic", 0)
-            ),
-            "real_source_records": int(
-                source_counts.get("real", 0)
-            ),
+            "total_classified_records": len(frame),
+            "synthetic_source_records": int(source_counts.get("synthetic", 0)),
+            "real_source_records": int(source_counts.get("real", 0)),
             "payout_rate": None,
             "payout_amount": None,
             "delay_is_observed": False,
@@ -183,8 +192,13 @@ def main():
     insurance_data = pd.read_csv(input_path)
 
     scenarios = build_insurance_scenarios(insurance_data)
+    coverage_groups = build_coverage_group_table(insurance_data)
 
     scenarios.to_csv(output_path, index=False)
+    coverage_groups.to_csv(
+        output_path.with_name("insurance_coverage_groups_c3_v1.csv"),
+        index=False,
+    )
 
     print("=" * 65)
     print("C3 INSURANCE SCENARIO OUTPUT")
@@ -197,9 +211,7 @@ def main():
         scenarios[
             [
                 "scenario_id",
-                "coverage_group",
-                "eligible_record_count",
-                "eligible_record_share",
+                "payout_treatment",
                 "delay_days",
                 "weight",
                 "assumption_type",

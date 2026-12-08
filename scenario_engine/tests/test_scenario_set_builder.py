@@ -14,7 +14,7 @@ def weather_scenarios():
     ])
 
 
-def test_cartesian_scenario_set_has_24_rows(weather_scenarios):
+def test_cartesian_scenario_set_has_one_row_per_pair(weather_scenarios):
     result = build_scenario_set(weather_scenarios)
     assert len(result) == 6 * len(INSURANCE_SCENARIOS)
 
@@ -38,7 +38,7 @@ def test_reduction_method_is_documented(weather_scenarios):
 def test_distinct_scenarios_are_preserved(weather_scenarios):
     result = build_scenario_set(weather_scenarios)
     assert result["scenario_id"].is_unique
-    assert len(result) == 24
+    assert len(result) == 6 * len(INSURANCE_SCENARIOS)
 
 
 def test_invalid_weather_weights_rejected(weather_scenarios):
@@ -51,3 +51,15 @@ def test_deterministic_output(weather_scenarios):
     first = build_scenario_set(weather_scenarios)
     second = build_scenario_set(weather_scenarios)
     pd.testing.assert_frame_equal(first, second)
+
+
+def test_shared_columns_get_explicit_prefixes(weather_scenarios):
+    weather_scenarios["assumption_type"] = "experimental_stress_design"
+    result = build_scenario_set(weather_scenarios)
+    assert not [c for c in result.columns if c.endswith(("_x", "_y"))]
+    assert {"weather_assumption_type", "insurance_assumption_type"} <= set(result.columns)
+
+
+def test_independence_assumption_is_recorded(weather_scenarios):
+    result = build_scenario_set(weather_scenarios)
+    assert result["independence_assumed"].all()

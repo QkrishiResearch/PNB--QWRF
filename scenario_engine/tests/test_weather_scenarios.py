@@ -58,7 +58,7 @@ def test_compound_case_is_explicitly_constructed(weather):
 def test_baseline_has_zero_anomaly_targets(weather):
     result = build_weather_scenarios(weather)
     row = result[result.scenario_id == "C2_BASELINE"].iloc[0]
-    assert row.severity_multiplier == 0.0
+    assert row.severity_anomaly_z == 0.0
 
 
 def test_missing_weather_values_are_not_imputed(weather):
@@ -81,7 +81,8 @@ def test_cyclone_uses_explicit_fallback_when_wind_missing(weather, cyclone_map):
     result = build_cyclone_severity(weather, cyclone_map)
     row = result[result.district_code == 505].iloc[0]
     assert row.scenario_wind_severity_kt == 90.0
-    assert row.severity_source == "explicit_fallback_parameter_90kt"
+    assert row.severity_source == "explicit_fallback_parameter_90kt_mapped_event_without_wind"
+    assert row.cyclone_exposed
 
 
 def test_no_landfall_is_claimed(weather, cyclone_map):
@@ -89,9 +90,30 @@ def test_no_landfall_is_claimed(weather, cyclone_map):
     assert not result["landfall_verified"].any()
 
 
-def test_unmapped_district_gets_stated_fallback(weather):
+def test_unmapped_district_gets_no_invented_cyclone(weather):
     result = build_cyclone_severity(weather, pd.DataFrame(columns=[
         "event_id", "district_code", "rule_tier", "max_imd_wind_kt_within"
     ]))
     assert len(result) == 2
-    assert (result["scenario_wind_severity_kt"] == 90.0).all()
+    assert result["scenario_wind_severity_kt"].isna().all()
+    assert not result["cyclone_exposed"].any()
+    assert (result["severity_source"] == "no_mapped_cyclone_event").all()
+
+
+def test_severity_is_not_a_probability_multiplier(weather):
+    result = build_weather_scenarios(weather)
+    assert "severity_multiplier" not in result.columns
+    assert not result["is_stress_probability_multiplier"].any()
+    assert (result["weight_basis"] == "equal_design_weight_not_probability").all()
+
+
+def test_cyclone_scenario_points_to_wind_table_instead_of_zero(weather):
+    result = build_weather_scenarios(weather).set_index("scenario_id")
+    assert pd.isna(result.loc["C2_CYCLONE", "severity_anomaly_z"])
+    assert result.loc["C2_CYCLONE", "severity_unit"] == "district_wind_kt_see_cyclone_severity_c2_v1"
+
+
+def test_compound_case_counts_more_stressed_dimensions(weather):
+    result = build_weather_scenarios(weather).set_index("scenario_id")
+    assert result.loc["C2_COMPOUND_DRY_HEAT", "stressed_dimensions"] == 4
+    assert result.loc["C2_HEAT_STRESS", "stressed_dimensions"] == 2

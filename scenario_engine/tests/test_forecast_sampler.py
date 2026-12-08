@@ -1,4 +1,4 @@
-﻿import numpy as np
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -71,7 +71,7 @@ def test_different_seeds_change_draws(forecasts):
 
 
 def test_area_and_yield_are_sampled_within_bounds(forecasts):
-    result = sample_forecasts(forecasts, n_draws=100, seed=76)
+    result = sample_forecasts(forecasts, n_draws=100, seed=76, distribution="uniform_80")
     row = result[result["uncertainty_scope"] == "area_and_yield"]
 
     assert row["sampled_area_1000_ha"].between(8.0, 12.0).all()
@@ -141,3 +141,18 @@ def test_missing_yield_bound_is_rejected(forecasts):
 
     with pytest.raises(ValueError, match="non-finite"):
         sample_forecasts(broken)
+
+
+def test_default_normal_draws_keep_tails_outside_the_80pct_interval(forecasts):
+    result = sample_forecasts(forecasts, n_draws=20000, seed=76)
+    row = result[result["uncertainty_scope"] == "area_and_yield"]
+    inside = row["sampled_yield_kg_per_ha"].between(1000.0, 2000.0).mean()
+    assert 0.78 < inside < 0.82          # about 80% inside, 20% in the tails
+    assert row["sampled_yield_kg_per_ha"].min() < 1000.0
+    assert abs(row["sampled_yield_kg_per_ha"].mean() - 1500.0) < 5.0
+    assert (row["yield_sampling_method"] == "normal_from_80pct_interval").all()
+
+
+def test_unknown_distribution_is_rejected(forecasts):
+    with pytest.raises(ValueError, match="distribution"):
+        sample_forecasts(forecasts, distribution="lognormal")

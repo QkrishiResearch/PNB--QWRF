@@ -1,4 +1,4 @@
-﻿import pandas as pd
+import pandas as pd
 import pytest
 
 from scenario_engine.insurance_scenarios import (
@@ -7,6 +7,8 @@ from scenario_engine.insurance_scenarios import (
     validate_insurance_data,
     classify_coverage,
     build_insurance_scenarios,
+    build_coverage_group_table,
+    COVERAGE_GROUP_TREATMENT,
 )
 
 
@@ -143,3 +145,26 @@ def test_output_contains_no_account_references(insurance_data):
     result = build_insurance_scenarios(insurance_data)
 
     assert "account_ref" not in result.columns
+
+
+def test_scenarios_are_outcomes_not_coverage_statuses():
+    ids = {scenario["scenario_id"] for scenario in INSURANCE_SCENARIOS}
+    assert ids == {"C3_PAYOUT_AS_COVERED", "C3_PAYOUT_DELAYED", "C3_CLAIM_EXCLUDED"}
+    assert all("coverage_group" not in scenario for scenario in INSURANCE_SCENARIOS)
+
+
+def test_coverage_groups_are_counted_not_weighted(insurance_data):
+    table = build_coverage_group_table(insurance_data).set_index("coverage_group")
+    assert "weight" not in table.columns
+    assert table.loc["active", "record_count"] == 1
+    assert table.loc["expiring", "record_count"] == 1
+    assert table.loc["pending", "record_count"] == 1
+    assert table.loc["no_active_coverage", "record_count"] == 2
+    assert table["record_count"].sum() == len(insurance_data)
+    assert set(table.index) == set(COVERAGE_GROUP_TREATMENT)
+    assert "account_ref" not in table.columns
+
+
+def test_uncovered_groups_never_receive_a_payout():
+    assert "no_payout" in COVERAGE_GROUP_TREATMENT["no_active_coverage"]
+    assert "no_payout" in COVERAGE_GROUP_TREATMENT["pending"]

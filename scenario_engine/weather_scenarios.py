@@ -1,6 +1,8 @@
 """C2 weather scenarios derived from 2015-2019 anomaly distributions."""
 
 from pathlib import Path
+
+import numpy as np
 import pandas as pd
 
 WEATHER_COLUMNS = {
@@ -15,6 +17,10 @@ REQUIRED_WEATHER = {
     "district_code", "year", *WEATHER_COLUMNS.values()
 }
 
+# Equal design weights. They are NOT probabilities: five of six scenarios are
+# stress cases, so an expectation over these weights is a stress-weighted
+# average, not an expected outcome. Replace with frequency-based weights before
+# reading any weighted result as "expected".
 SCENARIO_WEIGHTS = {
     "C2_BASELINE": 1 / 6,
     "C2_DRY_KHARIF": 1 / 6,
@@ -128,17 +134,28 @@ def build_weather_scenarios(weather_data):
 
     result = pd.DataFrame(definitions)
     result["weight"] = result["scenario_id"].map(SCENARIO_WEIGHTS)
-    result["severity_multiplier"] = result[
-        [
-            "rainfall_anomaly_z",
-            "dry_spell_anomaly_z",
-            "extreme_rain_anomaly_z",
-            "temperature_anomaly_z",
-            "hot_days_anomaly_z",
-        ]
-    ].abs().max(axis=1)
+    result["weight_basis"] = "equal_design_weight_not_probability"
+    anomaly_columns = [
+        "rainfall_anomaly_z",
+        "dry_spell_anomaly_z",
+        "extreme_rain_anomaly_z",
+        "temperature_anomaly_z",
+        "hot_days_anomaly_z",
+    ]
+    # Severity is a descriptive anomaly size (max |z|), NOT a multiplier on
+    # stress probability. Using it as m_s in P = min(1, p x m_s) would zero out
+    # the baseline. Problem A (Q1) must define its own multiplier mapping.
+    result["severity_anomaly_z"] = result[anomaly_columns].abs().max(axis=1)
+    result["stressed_dimensions"] = (result[anomaly_columns] != 0).sum(axis=1)
     result["severity_unit"] = "maximum_absolute_standardized_anomaly_z"
     result["severity_source"] = "pooled_2015_2019_district_year_quantiles"
+    result["is_stress_probability_multiplier"] = False
+    # Cyclone severity is district-specific wind (knots), not a z-score, so it
+    # is left missing here and taken from cyclone_severity_c2_v1.csv.
+    cyclone = result["scenario_id"] == "C2_CYCLONE"
+    result.loc[cyclone, "severity_anomaly_z"] = np.nan
+    result.loc[cyclone, "severity_unit"] = "district_wind_kt_see_cyclone_severity_c2_v1"
+    result.loc[cyclone, "severity_source"] = "issue_46_catalogue_district_winds"
     result["historical_cooccurrence_claimed"] = False
     result["assumption_type"] = "experimental_stress_design"
 
@@ -152,7 +169,9 @@ def build_cyclone_severity(weather_data, cyclone_map, fallback_wind_kt=90.0):
     """Create district cyclone severity using catalogue winds or stated fallback.
 
     The district map records track proximity/intersection, not verified landfall.
-    The fallback is an explicit stress parameter, not an observed district wind.
+    The fallback applies only to districts that DO have mapped events but no
+    usable wind value. Districts with no mapped event get no cyclone severity
+    (missing, cyclone_exposed=False) rather than an invented 90 kt storm.
     """
     if fallback_wind_kt <= 0:
         raise ValueError("fallback_wind_kt must be positive.")
@@ -188,12 +207,15 @@ def build_cyclone_severity(weather_data, cyclone_map, fallback_wind_kt=90.0):
         ).dropna()
 
         observed_max = float(winds.max()) if not winds.empty else None
-        if observed_max is not None:
+        if group.empty:
+            severity = None
+            source = "no_mapped_cyclone_event"
+        elif observed_max is not None:
             severity = observed_max
             source = "issue_46_district_catalogue_max_observed_wind"
         else:
             severity = float(fallback_wind_kt)
-            source = "explicit_fallback_parameter_90kt"
+            source = f"explicit_fallback_parameter_{fallback_wind_kt:g}kt_mapped_event_without_wind"
 
         rows.append({
             "district_code": district_code,
@@ -202,6 +224,7 @@ def build_cyclone_severity(weather_data, cyclone_map, fallback_wind_kt=90.0):
             "near_event_count": int((group["rule_tier"] == "near").sum()),
             "maximum_observed_wind_kt": observed_max,
             "scenario_wind_severity_kt": severity,
+            "cyclone_exposed": bool(len(group)),
             "severity_source": source,
             "landfall_verified": False,
             "interpretation": (

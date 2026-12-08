@@ -1,9 +1,15 @@
-﻿
+
 """C1: Reproducible exploratory sampling of Issue #51 production forecasts.
 
-Uniform draws are exploratory assumptions over supplied endpoint ranges.
-For area_and_yield, area and yield are sampled independently. This is
-not a calibrated joint predictive distribution.
+Default distribution ("normal_80"): each 80% prediction interval is read as
+the 10th-90th percentiles of a normal centred on the interval midpoint, so
+about 20% of draws fall outside the interval. That keeps the downside tail a
+shortfall analysis needs. "uniform_80" (draws only inside the interval, no
+tails) is kept for comparison.
+
+For area_and_yield, area and yield are sampled independently. This is not a
+calibrated joint predictive distribution, and the midpoint may differ from the
+point forecast when an interval is asymmetric.
 """
 
 from __future__ import annotations
@@ -17,6 +23,20 @@ AREA_COLUMNS = ("area_pi_low_80", "area_pi_high_80")
 FIXED_AREA_SCOPE = {"area_point_yield_only", "yield_only"}
 AREA_YIELD_SCOPE = "area_and_yield"
 SUPPORTED_SCOPES = FIXED_AREA_SCOPE | {AREA_YIELD_SCOPE}
+# z such that P(Z <= z) = 0.90: an 80% central interval spans +/- this many SDs.
+Z_90 = 1.2815515655446004
+DISTRIBUTIONS = {
+    "normal_80": "normal_from_80pct_interval",
+    "uniform_80": "uniform_interval",
+}
+
+
+def _draw(rng, low, high, distribution):
+    if distribution == "uniform_80":
+        return rng.uniform(low, high)
+    mean = (low + high) / 2.0
+    sd = (high - low) / (2.0 * Z_90)
+    return rng.normal(mean, sd)
 
 
 def _finite_values(frame: pd.DataFrame, column: str) -> np.ndarray:
@@ -42,6 +62,7 @@ def sample_forecasts(
     forecasts: pd.DataFrame,
     n_draws: int = 100,
     seed: int = 76,
+    distribution: str = "normal_80",
 ) -> pd.DataFrame:
     """Generate seeded forecast draws and production for every input row.
 
@@ -63,6 +84,10 @@ def sample_forecasts(
         or seed < 0
     ):
         raise ValueError("seed must be a non-negative integer")
+    if distribution not in DISTRIBUTIONS:
+        raise ValueError(
+            f"distribution must be one of {sorted(DISTRIBUTIONS)}"
+        )
 
     required = {
         "district_code",
@@ -185,9 +210,11 @@ def sample_forecasts(
         source_positions
     ]
 
-    sampled_yield = rng.uniform(
+    sampled_yield = _draw(
+        rng,
         repeated_yield_low,
         repeated_yield_high,
+        distribution,
     )
 
     # Fixed-area scopes retain their point area estimate.
@@ -202,13 +229,15 @@ def sample_forecasts(
 
     # Only area_and_yield records sample area intervals.
     if repeated_area_mask.any():
-        sampled_area[repeated_area_mask] = rng.uniform(
+        sampled_area[repeated_area_mask] = _draw(
+            rng,
             area_low[
                 source_positions[repeated_area_mask]
             ],
             area_high[
                 source_positions[repeated_area_mask]
             ],
+            distribution,
         )
 
     sampled_production = (
@@ -239,10 +268,10 @@ def sample_forecasts(
             "conditional_area_forecast": conditional_area,
             "area_sampling_method": np.where(
                 repeated_area_mask,
-                "uniform_interval",
+                DISTRIBUTIONS[distribution],
                 "fixed_point_estimate",
             ),
-            "yield_sampling_method": "uniform_interval",
+            "yield_sampling_method": DISTRIBUTIONS[distribution],
             "sampled_area_1000_ha": sampled_area,
             "sampled_yield_kg_per_ha": sampled_yield,
             "sampled_production_1000_tons": sampled_production,
@@ -252,10 +281,26 @@ def sample_forecasts(
             "sampling_seed": seed,
             "sampling_assumption": np.where(
                 repeated_area_mask,
-                "independent_uniform_area_and_yield",
-                "uniform_yield_fixed_area",
+                f"independent_{distribution}_area_and_yield",
+                f"{distribution}_yield_fixed_area",
             ),
         }
     )
 
     return output
+
+
+def main():
+    """Regenerate forecast_samples_c1_v1.csv from the Issue #51 forecasts."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    source = root / "yield_forecast" / "results" / "production_forecast_v1.csv"
+    output = Path(__file__).resolve().parent / "forecast_samples_c1_v1.csv"
+    samples = sample_forecasts(pd.read_csv(source), n_draws=100, seed=76)
+    samples.to_csv(output, index=False)
+    print("C1 draws:", len(samples), "->", output)
+
+
+if __name__ == "__main__":
+    main()
