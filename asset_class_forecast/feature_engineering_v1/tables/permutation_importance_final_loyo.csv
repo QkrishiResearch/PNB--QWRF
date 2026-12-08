@@ -1,0 +1,11 @@
+feature,perm_importance_logloss_mean,folds_positive
+yield_anomaly_zscore,0.4906725708532895,3
+ins_active,0.015328280120529928,3
+rate of interest,0.007378602640348934,3
+loan_age_days,0.0014788269798335456,1
+ins_days_to_expiry,0.00011900427243722682,1
+sanction amount,0.0,0
+insured,0.0,0
+climate_zone,-0.007584717550997201,1
+circle,-0.009099088299843664,1
+crop,-0.06508367795253152,1

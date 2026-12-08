@@ -1,0 +1,2 @@
+dropped_for_redundancy,n_before,n_after,mean_f1_before,mean_f1_after,mean_logloss_before,mean_logloss_after
+,10,10,0.23205347105876492,0.23205347105876492,1.5891967321293894,1.5891967321293894
