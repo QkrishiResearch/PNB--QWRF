@@ -195,8 +195,26 @@ def sample_quantum_art(circ: QuantumCircuit, backend, shots: int, label: str,
         raise ValueError(f"Circuit needs {circ.num_qubits} qubits; backend {backend.name} has {backend.num_qubits}.")
     measured = circ.copy()
     measured.measure_all()
-    job = backend.run(measured, shots=shots, label=label, ideal_simulation=ideal_simulation,
-                      query_timeout=query_timeout)
+    shots_requested = shots
+    try:
+        job = backend.run(measured, shots=shots, label=label, ideal_simulation=ideal_simulation,
+                          query_timeout=query_timeout)
+    except Exception as exc:  # the server can cap shots by circuit size (noisy runs)
+        allowed = server_shot_limit(str(exc))
+        if allowed is None or allowed >= shots:
+            raise
+        print(f"Note: {backend.name} allows at most {allowed} shots for this circuit; resubmitting with {allowed}.")
+        shots = allowed
+        job = backend.run(measured, shots=shots, label=label, ideal_simulation=ideal_simulation,
+                          query_timeout=query_timeout)
     result = job.result()
     return {"job_id": job.job_id(), "backend": backend.name, "counts": result.get_counts(),
-            "shots": shots, "ideal_simulation": ideal_simulation}
+            "shots": shots, "shots_requested": shots_requested, "ideal_simulation": ideal_simulation}
+
+
+def server_shot_limit(message: str) -> int | None:
+    """Shot cap stated in a Quantum Art 400 response, e.g. '... maximum supported shot count is 776 ...'."""
+    import re
+
+    m = re.search(r"maximum supported shot count is (\d+)", message)
+    return int(m.group(1)) if m else None

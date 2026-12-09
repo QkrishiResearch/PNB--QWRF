@@ -217,7 +217,7 @@ def run_on_quantum_art(res: dict, backend_name: str, layers: int, shots: int, ou
     row = {
         "label": LABEL, "run_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "backend": run["backend"], "job_id": run["job_id"], "ideal_simulation": ideal_simulation,
-        "mixer": mixer, "layers_p": layers, "shots": shots,
+        "mixer": mixer, "layers_p": layers, "shots": run["shots"], "shots_requested": run.get("shots_requested", shots),
         "share_optimal": float(freq[np.isin(states, opt)].sum() / freq.sum()),
         "share_feasible": float(freq[feas[states]].sum() / freq.sum()),
         "best_shot_is_optimal": bool(np.isclose(E[best], E.min(), atol=1e-12)),
@@ -225,7 +225,8 @@ def run_on_quantum_art(res: dict, backend_name: str, layers: int, shots: int, ou
         "most_frequent_plan": json.dumps(dict(zip(res["crops"], [c / J for c in top_plan]))) if top_plan else "",
         "most_frequent_plan_is_optimal": bool(top_plan is not None and np.array_equal(np.array(top_plan), res["exact_counts"])),
     }
-    out = Path(out_dir)
+    out = Path(out_dir) / "quantum_art"
+    out.mkdir(parents=True, exist_ok=True)
     tag = f"{run['backend']}_{mixer}_p{layers}{'_ideal' if ideal_simulation else ''}"
     df = pd.DataFrame([row])
     df.to_csv(out / f"crop_plan_quantum_art_{tag}_v1.csv", index=False)
@@ -242,7 +243,21 @@ def main(argv=None) -> int:
     ap.add_argument("--qa-mixer", choices=["xy", "x"], default="xy", help="Which QAOA variant to send (default xy).")
     ap.add_argument("--qa-shots", type=int, default=1000)
     ap.add_argument("--qa-ideal", action="store_true", help="Ask Quantum Art for a noiseless (ideal) simulation run.")
+    ap.add_argument("--qa-only", action="store_true",
+                    help="Only tune the circuit sent to Quantum Art (about 1 minute); its simulator files go to a "
+                         "temporary folder so the committed results are not overwritten.")
     a = ap.parse_args(argv)
+    if a.qa_only:
+        if not a.quantum_art:
+            ap.error("--qa-only needs --quantum-art")
+        import tempfile
+
+        cfg = {**DEFAULTS, "mixers": [a.qa_mixer], "layers": list(range(1, a.qa_layers + 1))}
+        res = run(cfg, Path(tempfile.mkdtemp(prefix="crop_plan_qa_")))
+        print(run_on_quantum_art(res, a.quantum_art, a.qa_layers, a.qa_shots, a.outdir, a.qa_ideal,
+                                 a.qa_mixer).to_string(index=False))
+        print(f"Quantum Art results written to {Path(a.outdir) / 'quantum_art'}")
+        return 0
     res = run(DEFAULTS, a.outdir)
     pd.set_option("display.width", 220)
     print(LABEL)

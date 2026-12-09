@@ -134,3 +134,30 @@ def test_quantum_art_needs_token_from_environment(monkeypatch):
     monkeypatch.delenv("QART_API_KEY", raising=False)
     with pytest.raises(RuntimeError, match="QART_API_KEY"):
         qaoa.quantum_art_backend("Montage-E")
+
+
+class _CappingBackend(_FakeBackend):
+    """Rejects the first submission like Quantum Art does for large circuits, then accepts."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    def run(self, circuit, **kw):
+        self.calls.append(kw["shots"])
+        if len(self.calls) == 1:
+            raise RuntimeError('POST https://qaas.quantum-art.tech/provider/jobs returned 400: {"detail":"This circuit '
+                               'has too many two-qubit gates for 400 noisy shots. For this circuit, the maximum supported '
+                               'shot count is 276. Reduce shots to 276 or fewer and submit again."}')
+        return _FakeJob({"001001": 276})
+
+
+def test_server_shot_cap_is_respected_and_recorded(tmp_path, monkeypatch):
+    res = run_demo.run(SMALL, tmp_path)
+    fake = _CappingBackend()
+    monkeypatch.setattr(qaoa, "quantum_art_backend", lambda name: fake)
+    df = run_demo.run_on_quantum_art(res, "Fake-QA", 1, 400, tmp_path, mixer="xy")
+    assert fake.calls == [400, 276]
+    assert df.loc[0, "shots"] == 276 and df.loc[0, "shots_requested"] == 400
+    assert (tmp_path / "quantum_art" / "crop_plan_quantum_art_Fake-QA_xy_p1_v1.csv").exists()
+    assert qaoa.server_shot_limit("unrelated error") is None

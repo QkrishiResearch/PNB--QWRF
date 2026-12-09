@@ -92,13 +92,15 @@ python -m pytest crop_plan/tests -q               # about 2 seconds (6-qubit ins
 
 ```bash
 export QART_API_KEY='<token from https://qaas.quantum-art.tech>'   # never commit it; read only from the environment
-python -m crop_plan.run_demo --quantum-art Montage-E               # sends the XY, p = 1 circuit, 1,000 shots
+python -m crop_plan.run_demo --quantum-art Montage-E --qa-only     # tune only the circuit sent (about 1 minute), then submit XY p = 1
 #   --qa-layers 1|2|3   --qa-mixer xy|x   --qa-shots N   --qa-ideal (Quantum Art's noiseless simulation)
+#   without --qa-only the full simulation (about 8 minutes) runs first and rewrites crop_plan/results/
 ```
 
 - **What is sent.** The angles are tuned locally on Aer. Only the final circuit, with every angle bound to a number, is sent to Quantum Art, as OpenQASM 2 through `backend.run`, together with a run label.
 - **What is not sent.** No PNB or borrower data leaves the machine: the circuit encodes public district crop-yield statistics.
-- **What is saved.** The run writes `crop_plan_quantum_art_<backend>_<mixer>_p<p>_v1.csv` (job id, share of valid and optimal samples, best-shot gap, most frequent plan) and the raw counts as JSON.
+- **What is saved.** The run writes `crop_plan/results/quantum_art/crop_plan_quantum_art_<backend>_<mixer>_p<p>_v1.csv` (job id, shots requested and used, share of valid and optimal samples, best-shot gap, most frequent plan) and the raw counts as JSON.
+- **Shot cap.** For noisy runs Montage-E caps the shot count by circuit size: the XY, p = 1 circuit (374 two-qubit gates) allows at most 776. When the server states a cap, the run resubmits once at that cap and records both numbers.
 - **Guards:**
   - the shot count is checked against the backend's maximum;
   - the qubit count is checked against the device;
