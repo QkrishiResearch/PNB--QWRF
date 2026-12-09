@@ -93,12 +93,58 @@ def test_anchored_target_is_the_residual_reference():
     np.testing.assert_allclose(zero, expected)               # zero anchor: vs the anchored target
 
 
-@pytest.mark.parametrize("module", ["experiment_five_year_loyo", "experiment_lodo",
-                                    "experiment_scaled_shrinkage", "experiment_calibrated_intervals"])
-def test_experiments_accept_the_anchor_override(module):
+def test_anchored_target_is_used_for_feature_selection():
+    from yield_forecast.train_forecast import select_features_in_fold
+
+    # w_crop only tracks the crop means (removed under the zero anchor); w_dev tracks within-crop deviations.
+    rng = np.random.default_rng(1)
+    rows = []
+    for d in range(20):
+        for crop, mean in (("rice", -500.0), ("maize", 500.0)):
+            dev = rng.normal(0, 50)
+            rows.append({"crop": crop, "y": mean + dev, "w_crop": mean + rng.normal(0, 1), "w_dev": dev + rng.normal(0, 5)})
+    df = pd.DataFrame(rows)
+    old = select_features_in_fold(df, ["w_crop", "w_dev"], "y", max_features=1, anchor="training_mean")
+    new = select_features_in_fold(df, ["w_crop", "w_dev"], "y", max_features=1, anchor="zero")
+    assert old == ["w_crop"] and new == ["w_dev"]
+
+
+def test_anchor_config_validation():
+    assert target_anchor_mode({"target_anchor": None}) == "zero"
+    with pytest.raises(ValueError, match="target_anchor must be an object"):
+        target_anchor_mode({"target_anchor": "zero"})
+    with pytest.raises(ValueError, match="anchor must be one of"):
+        ClimatologyBaseline("Zero")
+
+
+@pytest.mark.parametrize("module", ["experiment_lodo", "experiment_scaled_shrinkage", "experiment_calibrated_intervals"])
+def test_experiments_honour_the_anchor_override(module, tmp_path):
+    """Run each experiment on synthetic data under both anchors and check what Climatology predicts."""
     import importlib
-    import inspect
+
+    from yield_forecast.tests.test_multi_year import light_config, make_dataset
 
     mod = importlib.import_module(f"yield_forecast.{module}")
+    data = tmp_path / "data.csv"
+    make_dataset(range(2012, 2020), seed=11).to_csv(data, index=False)
+    cfg = light_config(tmp_path, {"method": "forward_chaining", "mode": "fixed_origin",
+                                  "train_end_year": 2016, "min_training_rows": 8})
+
+    def climatology_preds(anchor):
+        if module == "experiment_scaled_shrinkage":
+            out = mod.run(str(data), cfg, str(tmp_path), target_anchor=anchor)
+        else:
+            out = mod.run(str(data), cfg, target_anchor=anchor)
+        rows = out[0] if isinstance(out, tuple) else out
+        return rows.loc[rows["model"] == "Climatology", "pred"].to_numpy()
+
+    assert np.allclose(climatology_preds("zero"), 0.0)
+    assert not np.allclose(climatology_preds("training_mean"), 0.0)
+
+
+def test_five_year_experiment_accepts_the_anchor_override():
+    import inspect
+
+    import yield_forecast.experiment_five_year_loyo as mod
+
     assert "target_anchor" in inspect.signature(mod.run).parameters
-    assert "--target-anchor" in inspect.getsource(mod)

@@ -33,16 +33,16 @@
 | Issue_49_Area | 1000_ha | HistGBR_L1_LogDelta | 286 | 3.8496 | 10.7193 | 15.33 | -2.09 | 84.27 | 80.0 | uncalibrated_in_sample_exploratory |
 | Issue_49_Area | 1000_ha | RandomForest_L1_LogDelta | 286 | 3.8986 | 10.8495 | 14.26 | -3.39 | 81.47 | 80.0 | uncalibrated_in_sample_exploratory |
 | Issue_49_Area | 1000_ha | Ridge_Delta | 286 | 6.5984 | 17.1522 | -45.12 | -74.99 | 76.22 | 80.0 | uncalibrated_in_sample_exploratory |
-| Issue_50_Yield | kg_per_ha_anomaly | Climatology | 256 | 1037.832 | 2921.2246 | 0.0 | — | 78.52 | 80.0 | oof_conformal_per_crop_exploratory |
-| Issue_50_Yield | kg_per_ha_anomaly | XGBoost | 256 | 1080.8612 | 3179.8112 | -4.15 | — | 79.3 | 80.0 | oof_conformal_per_crop_exploratory |
-| Issue_50_Yield | kg_per_ha_anomaly | RandomForest | 256 | 1114.9456 | 3310.5966 | -7.43 | — | 78.12 | 80.0 | oof_conformal_per_crop_exploratory |
-| Issue_50_Yield | kg_per_ha_anomaly | CatBoost | 256 | 1103.2278 | 3220.5709 | -6.3 | — | 78.12 | 80.0 | oof_conformal_per_crop_exploratory |
-| Issue_50_Yield | kg_per_ha_anomaly | Ridge | 256 | 1170.7511 | 3590.8806 | -12.81 | — | 76.95 | 80.0 | oof_conformal_per_crop_exploratory |
-| Issue_51_Production | 1000_tons | Climatology | 256 | 29.096 | 68.8751 | 0.0 | — | 54.69 | — | area_point_yield_only:fixed_climatology_area_yield_endpoint_scenario_range |
-| Issue_51_Production | 1000_tons | XGBoost | 256 | 28.0554 | 67.3997 | 3.58 | — | 91.02 | — | area_and_yield:four_corner_endpoint_scenario_envelope |
-| Issue_51_Production | 1000_tons | RandomForest | 256 | 28.3081 | 68.163 | 2.71 | — | 91.41 | — | area_and_yield:four_corner_endpoint_scenario_envelope |
-| Issue_51_Production | 1000_tons | CatBoost | 256 | 28.0723 | 66.8255 | 3.52 | — | 53.91 | — | yield_only:fixed_preforecast_area_yield_endpoint_scenario_range |
-| Issue_51_Production | 1000_tons | Ridge | 256 | 32.9763 | 72.6416 | -13.34 | — | 85.55 | — | area_and_yield:four_corner_endpoint_scenario_envelope |
+| Issue_50_Yield | kg_per_ha_anomaly | Climatology | 256 | 1037.832 | 2921.2246 | 0.0 | — | 75.78 | 80.0 | oof_conformal_per_crop_exploratory |
+| Issue_50_Yield | kg_per_ha_anomaly | XGBoost | 256 | 1061.6248 | 3035.0584 | -2.29 | — | 75.39 | 80.0 | oof_conformal_per_crop_exploratory |
+| Issue_50_Yield | kg_per_ha_anomaly | RandomForest | 256 | 1048.8613 | 3072.0016 | -1.06 | — | 76.17 | 80.0 | oof_conformal_per_crop_exploratory |
+| Issue_50_Yield | kg_per_ha_anomaly | CatBoost | 256 | 1053.9969 | 2977.1304 | -1.56 | — | 77.34 | 80.0 | oof_conformal_per_crop_exploratory |
+| Issue_50_Yield | kg_per_ha_anomaly | Ridge | 256 | 1305.3493 | 3510.196 | -25.78 | — | 78.12 | 80.0 | oof_conformal_per_crop_exploratory |
+| Issue_51_Production | 1000_tons | Climatology | 256 | 29.096 | 68.8751 | 0.0 | — | 51.56 | — | area_point_yield_only:fixed_climatology_area_yield_endpoint_scenario_range |
+| Issue_51_Production | 1000_tons | XGBoost | 256 | 27.7831 | 67.3627 | 4.51 | — | 90.23 | — | area_and_yield:four_corner_endpoint_scenario_envelope |
+| Issue_51_Production | 1000_tons | RandomForest | 256 | 27.7147 | 66.6765 | 4.75 | — | 90.23 | — | area_and_yield:four_corner_endpoint_scenario_envelope |
+| Issue_51_Production | 1000_tons | CatBoost | 256 | 27.6314 | 66.5086 | 5.03 | — | 53.52 | — | yield_only:fixed_preforecast_area_yield_endpoint_scenario_range |
+| Issue_51_Production | 1000_tons | Ridge | 256 | 33.5774 | 80.6864 | -15.4 | — | 87.5 | — | area_and_yield:four_corner_endpoint_scenario_envelope |
 
 ## 3. Per-Crop Sample-Size Flags (`crop_sample_flags_v1.csv`)
 

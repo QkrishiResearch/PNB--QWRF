@@ -38,7 +38,6 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from yield_forecast.folds import generate_folds, validate_folds
 from yield_forecast.train_forecast import (
-    anchored_target,
     target_anchor_mode,  # one shared implementation with the main pipeline
     MODEL_NAMES as MODELS,
     conformal_quantile,
@@ -71,7 +70,7 @@ def run(dataset, config, alpha=ALPHA, target_anchor=None):
         te = df[df["year"] == fold["test_year"]].copy().reset_index(drop=True)
         avail = [c for c in weather if tr[c].notna().all() and te[c].notna().all()]
         feats = select_features_in_fold(tr, avail, target, fs["max_features"], fs["max_collinearity"],
-                                        fs["min_observed_fraction"])
+                                        fs["min_observed_fraction"], anchor=target_anchor_mode(cfg))
         crop_scale, gstd = fit_crop_scales(tr, target)
         s_tr = tr["crop"].map(crop_scale).fillna(gstd).values
         s_te = te["crop"].map(crop_scale).fillna(gstd).values
@@ -80,8 +79,7 @@ def run(dataset, config, alpha=ALPHA, target_anchor=None):
 
         for m in ALL_MODELS:
             pred, pred_tr = predict_model(m, tr, te, feats, cfg, target, s_tr, s_te)
-            # in-sample absolute residuals (kg/ha), against the anchored target as in the pipeline (Issue #92)
-            ins = np.abs(anchored_target(tr, tr, target, target_anchor_mode(cfg)) - pred_tr)
+            ins = np.abs(tr[target].values - pred_tr)           # in-sample absolute residuals (kg/ha), raw anomaly
             o = oof[m]                                          # out-of-fold absolute residuals (kg/ha)
             half = {
                 "current_in_sample_abs": np.full(len(te), np.quantile(ins, 1 - alpha)),

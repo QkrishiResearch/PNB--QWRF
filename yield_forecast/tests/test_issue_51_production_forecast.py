@@ -299,11 +299,14 @@ def test_production_formula_with_area_and_yield():
     ay_preds = preds[ay_mask]
 
     # For area_and_yield rows, predicted_production = predicted_area_1000_ha × predicted_yield / 1000
-    calc = (ay_preds["predicted_area_1000_ha"] * ay_preds["predicted_yield_kg_per_ha"] / 1000).abs()
+    # Signed: a negative predicted yield gives negative production, which is flagged, never clipped.
+    calc = ay_preds["predicted_area_1000_ha"] * ay_preds["predicted_yield_kg_per_ha"] / 1000
     diff = abs(ay_preds["predicted_production_1000_tons"] - calc)
     max_diff = diff.max()
     assert max_diff < 1.0, \
         f"Production formula off by {max_diff} for area_and_yield rows; expected < 1.0 due to rounding"
+    negative = ay_preds["predicted_yield_kg_per_ha"] < 0
+    assert ay_preds.loc[negative, "predicted_yield_flag_negative"].all()
 
     # Verify yield_only (CatBoost) rows have predicted_area_1000_ha from pre-forecast year ML dataset
     # (not NaN, and not the same-year actual area)

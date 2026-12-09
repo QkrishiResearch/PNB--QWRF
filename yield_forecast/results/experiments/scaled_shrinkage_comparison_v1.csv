@@ -1,10 +1,10 @@
 model,variant,shrink_w,n,mae_kg_ha,scaled_mae,skill_vs_clim_pct,beats_clim_pct,direction_acc_pct,district_wilcoxon_p,significantly_better,verdict
 Climatology,baseline,,256,1037.8319791666668,0.9073502201294527,0.0,,0.0,1.0,Reference,Reference Climatology Baseline
-Ridge,scaled_target,1.0,256,1170.7511014194802,0.9239586788974243,-1.83043530485969,47.65625,57.8125,0.587890625,NO,Not distinguishable from Climatology; scaled MAE higher (p=0.5879)
-RandomForest,scaled_target,1.0,256,1114.9455556239582,0.8866387186565257,2.282635856965143,57.8125,64.0625,0.10986328125,NO,Not distinguishable from Climatology; scaled MAE lower (p=0.1099)
-XGBoost,scaled_target,1.0,256,1080.8611564027135,0.8776933807530176,3.2685107380261424,61.71875,67.1875,0.013427734375,YES,Significantly better than Climatology (p=0.0134)
-CatBoost,scaled_target,1.0,256,1103.2278339525772,0.8852164187265181,2.439388993565972,61.328125,67.1875,0.080322265625,NO,Not distinguishable from Climatology; scaled MAE lower (p=0.0803)
-Ridge,scaled_target+shrink,0.5,256,1069.5220148552612,0.8932814476456266,1.550533870132187,53.515625,57.8125,0.21630859375,NO,Not distinguishable from Climatology; scaled MAE lower (p=0.2163)
-RandomForest,scaled_target+shrink,0.5,256,1059.1528028213093,0.8871402181597654,2.2273650814570667,61.328125,64.0625,0.00341796875,YES,Significantly better than Climatology (p=0.0034)
-XGBoost,scaled_target+shrink,0.5,256,1045.7365001945,0.8842248610445723,2.5486695844500917,64.84375,67.1875,0.00048828125,YES,Significantly better than Climatology (p=0.0005)
-CatBoost,scaled_target+shrink,0.5,256,1056.1685052025225,0.8870583710750496,2.2363855327558135,64.0625,67.1875,0.00341796875,YES,Significantly better than Climatology (p=0.0034)
+Ridge,scaled_target,1.0,256,1305.3492644167823,0.891983144652031,1.6936211769727927,54.296875,67.1875,0.786865234375,NO,Not distinguishable from Climatology; scaled MAE lower (p=0.7869)
+RandomForest,scaled_target,1.0,256,1048.8612576238586,0.8800812089425665,3.0053457399278227,59.765625,62.890625,0.00048828125,YES,Significantly better than Climatology (p=0.0005)
+XGBoost,scaled_target,1.0,256,1061.624805619564,0.8652305210827355,4.642055307013415,63.671875,67.96875,0.008056640625,YES,Significantly better than Climatology (p=0.0081)
+CatBoost,scaled_target,1.0,256,1053.9969191053258,0.8572994176874134,5.516150360871519,62.5,67.1875,0.010498046875,YES,Significantly better than Climatology (p=0.0105)
+Ridge,scaled_target+shrink,0.5,256,1110.6455520587472,0.8518498719208132,6.11675039883951,58.984375,67.1875,0.039794921875,YES,Significantly better than Climatology (p=0.0398)
+RandomForest,scaled_target+shrink,0.5,256,1037.4687848563594,0.8895743996902397,1.9590914340305021,61.71875,62.890625,0.00048828125,YES,Significantly better than Climatology (p=0.0005)
+XGBoost,scaled_target+shrink,0.5,256,1036.829920303514,0.8801774180492807,2.9947424354286434,66.40625,67.96875,0.000244140625,YES,Significantly better than Climatology (p=0.0002)
+CatBoost,scaled_target+shrink,0.5,256,1031.990518346798,0.8746946626607951,3.5990025399452175,65.234375,67.1875,0.000732421875,YES,Significantly better than Climatology (p=0.0007)

@@ -63,7 +63,8 @@ def run(dataset, config, target_anchor=None):
 
             avail = [c for c in weather if tr[c].notna().all() and te[c].notna().all()]
             sel = select_features_in_fold(tr, avail, target, fs["max_features"],
-                                          fs["max_collinearity"], fs["min_observed_fraction"])
+                                          fs["max_collinearity"], fs["min_observed_fraction"],
+                                          anchor=target_anchor_mode(cfg))
 
             gstd = float(tr[target].std(ddof=0))
             cstd = tr.groupby("crop")[target].std(ddof=0).to_dict()

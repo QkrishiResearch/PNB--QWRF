@@ -16,9 +16,10 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 
-@pytest.fixture(autouse=True, scope="session")
+@pytest.fixture(autouse=True, scope="module")
 def _run_from_repo_root():
-    """Session-scoped so module- and session-scoped fixtures also see the repo root."""
+    """Module-scoped: module fixtures also see the repo root, and the working directory
+    is restored after each yield test module, so other packages' tests are unaffected."""
     previous = os.getcwd()
     os.chdir(REPO_ROOT)
     yield

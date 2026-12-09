@@ -120,7 +120,7 @@ def run(dataset, config, target_anchor=None):
         te = te.reset_index(drop=True)
         avail = [c for c in feats if tr[c].notna().all() and te[c].notna().all()]
         sel = select_features_in_fold(tr, avail, TARGET, fs["max_features"], fs["max_collinearity"],
-                                      fs["min_observed_fraction"])
+                                      fs["min_observed_fraction"], anchor=target_anchor_mode(cfg))
         sel_log.append({"test_year": T, "n_train": len(tr), "n_test": len(te),
                         "n_features_available": len(avail), "selected": ";".join(sel)})
 

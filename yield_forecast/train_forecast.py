@@ -76,14 +76,19 @@ def target_anchor_mode(config: dict) -> str:
         are fitted on the anomaly minus its per-crop training mean, so they predict only
         weather-driven deviations from the long-run normal.
 
-    Interval residuals (in-sample and out-of-fold) are measured against the anchored
-    target, i.e. the anomaly minus the per-crop training mean the model was not asked to
-    predict (`anchored_target`). Measuring them against the raw anomaly was tested and
-    was worse on the 2018-2019 years: calibrated coverage 74-77% against 77-79%, and a
-    higher interval score.
+    Feature selection ranks features against the anchored target (the quantity the
+    models are fitted on). Interval residuals (in-sample and out-of-fold) are measured
+    against the RAW anomaly, the same quantity test coverage is scored on, as split-
+    conformal calibration requires. Under `zero` they therefore include the training
+    years' departure from the normal. An anchored-residual variant gave higher
+    2018-2019 coverage, but was not adopted: choosing on test-year coverage would be
+    test-set selection.
     """
     # A config without the key gets the committed design (zero), never the superseded one.
-    mode = config.get("target_anchor", {}).get("mode", "zero")
+    block = config.get("target_anchor") or {}
+    if not isinstance(block, dict):
+        raise ValueError(f"target_anchor must be an object like {{\"mode\": \"zero\"}}, got {block!r}")
+    mode = block.get("mode", "zero")
     if mode not in ANCHOR_MODES:
         raise ValueError(f"target_anchor.mode must be one of {ANCHOR_MODES}, got {mode!r}")
     return mode
@@ -94,6 +99,8 @@ def anchored_target(df_fit: pd.DataFrame, df_eval: pd.DataFrame, target_col: str
 
     The scale models are fitted and residuals are measured on.
     """
+    if mode == "training_mean":
+        return df_eval[target_col].values  # nothing removed; no crop column needed
     means, gmean = crop_training_means(df_fit, target_col)
     return df_eval[target_col].values - anchor_offsets(df_eval, means, gmean, mode)
 
@@ -113,6 +120,8 @@ def anchor_offsets(df: pd.DataFrame, means: dict, global_mean: float, mode: str)
 class ClimatologyBaseline:
     """Predicts historical mean anomaly per crop from training fold (or zero under the zero anchor)."""
     def __init__(self, anchor: str = "zero"):
+        if anchor not in ANCHOR_MODES:
+            raise ValueError(f"ClimatologyBaseline anchor must be one of {ANCHOR_MODES}, got {anchor!r}")
         self.crop_means = {}
         self.global_mean = 0.0
         self.anchor = anchor
@@ -140,7 +149,8 @@ def select_features_in_fold(
     max_features: int = 3,
     max_collinearity: float = 0.80,
     min_observed_fraction: float = 1.0,
-    min_pairs: int = 8
+    min_pairs: int = 8,
+    anchor: str = "training_mean",
 ) -> list:
     """
     Selects top weather features strictly on the training fold.
@@ -157,7 +167,9 @@ def select_features_in_fold(
     if not valid_candidates:
         return []
 
-    y = df_train[target_col]
+    # Rank against the target the models are fitted on (Issue #92): under the zero anchor
+    # that is the anomaly minus its per-crop training mean; under training_mean, the raw anomaly.
+    y = pd.Series(anchored_target(df_train, df_train, target_col, anchor), index=df_train.index)
     corrs = []
     for col in valid_candidates:
         x_v, y_v = _pairwise_complete(df_train[col], y)
@@ -293,7 +305,8 @@ def oof_abs_residuals(df_train, available_features, config, target, scale_target
         inner_tr = df_train[df_train["district_code"] != dist]
         inner_te = df_train[df_train["district_code"] == dist]
         feats = select_features_in_fold(inner_tr, available_features, target, fs["max_features"],
-                                        fs["max_collinearity"], fs["min_observed_fraction"])
+                                        fs["max_collinearity"], fs["min_observed_fraction"],
+                                        anchor=target_anchor_mode(config))
         scale, g = fit_crop_scales(inner_tr, target)
         s_in_tr = inner_tr["crop"].map(scale).fillna(g).values
         s_in_te = inner_te["crop"].map(scale).fillna(g).values
@@ -302,8 +315,7 @@ def oof_abs_residuals(df_train, available_features, config, target, scale_target
         idx = [pos[i] for i in inner_te.index]
         for m in names:
             pred, _ = predict_model(m, inner_tr, inner_te, feats, config, target, s_in_tr, s_in_te)
-            y_ref = anchored_target(inner_tr, inner_te, target, target_anchor_mode(config))
-            res[m][idx] = np.abs(y_ref - pred)
+            res[m][idx] = np.abs(inner_te[target].values - pred)  # raw anomaly: scored like the test error
     return res
 
 
@@ -459,7 +471,8 @@ def run_training_pipeline(
             target_col=target_col,
             max_features=config["feature_selection"]["max_features"],
             max_collinearity=config["feature_selection"]["max_collinearity"],
-            min_observed_fraction=config["feature_selection"]["min_observed_fraction"]
+            min_observed_fraction=config["feature_selection"]["min_observed_fraction"],
+            anchor=target_anchor_mode(config),
         )
         print(f"Selected weather features for Fold {fold_idx}: {selected_weather}")
 
@@ -515,7 +528,7 @@ def run_training_pipeline(
         oof = oof_abs_residuals(df_train, available_weather, config, target_col, scale_target, active_models=selected_models) if use_oof else None
         print(f"Prediction intervals: {interval_status}")
         train_base_preds = baseline.predict(df_train)
-        lo, hi, lo_in, hi_in, n_cal = make_intervals("Climatology", base_preds, train_base_preds, y_train - off_train, oof,
+        lo, hi, lo_in, hi_in, n_cal = make_intervals("Climatology", base_preds, train_base_preds, y_train, oof,
                                                      s_crop_train, s_crop_test, confidence_level)
 
         for i, row in df_test.reset_index(drop=True).iterrows():
@@ -569,7 +582,7 @@ def run_training_pipeline(
 
             # Prediction intervals (calibrated default plus the in-sample interval for comparison)
             train_preds = model.predict(X_train) * s_train
-            lo, hi, lo_in, hi_in, n_cal = make_intervals(m_name, test_preds, train_preds, y_train - off_train, oof,
+            lo, hi, lo_in, hi_in, n_cal = make_intervals(m_name, test_preds, train_preds, y_train, oof,
                                                          s_crop_train, s_crop_test, confidence_level)
 
             # Record individual test predictions
