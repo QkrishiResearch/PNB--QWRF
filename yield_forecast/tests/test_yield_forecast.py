@@ -189,7 +189,7 @@ def test_climatology_baseline_calculation(synthetic_sample_data):
     train_df = df[df["year"] == 2017].copy()
     test_df = df[df["year"] == 2018].copy()
 
-    model = ClimatologyBaseline().fit(train_df, "yield_anomaly_kg_per_ha")
+    model = ClimatologyBaseline("training_mean").fit(train_df, "yield_anomaly_kg_per_ha")
     preds = model.predict(test_df)
 
     for c in test_df["crop"].unique():

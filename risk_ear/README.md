@@ -40,7 +40,7 @@ For each account that R1 does not exclude:
 - **Net EaR**: gross EaR × the insurance residual factor for the account's R2 status.
 
 **How to read the gross and net figures.** `p + k·shortfall` is a stress probability raised by a forecast production shortfall. It is a forecast-adjusted exposure index (the point forecast and the M3 range, not the C1–C4 scenarios), **not** a calibrated probability and **not** an expected loss.
-- Because the shortfall only adds, gross EaR is never below credit EaR (`balance × p`). When the forecast shows no shortfall, the two are equal; this is true for 956 of 996 accounts at the point forecast.
+- Because the shortfall only adds, gross EaR is never below credit EaR (`balance × p`). When the forecast shows no shortfall, the two are equal. Since #92 (zero-anchored yield forecast), 506 accounts have a point shortfall, of at most 14.5% of production: all 498 accounts from 2018 and 8 from 2019.
 - `k = 0.30` means a 100% production loss would add 30 percentage points to the stress rate. It is a synthetic assumption that needs PNB agreement.
 - **Possible double counting:** M6 already uses the realised `yield_anomaly_zscore` as a feature, so part of the weather effect may be in `p` already.
 - This replaces an earlier `0.7·p + 0.3·shortfall` blend. That blend pulled EaR *below* `balance × p` whenever there was no shortfall.
@@ -75,10 +75,10 @@ Current totals (996 accounts, 13 districts, 185 branches; all 9 reconciliation c
 | Balance outstanding (= R1 total) | 614,273,812 |
 | Credit EaR (`balance × p`) | 191,604,312 |
 | Net credit EaR | 146,839,252 |
-| Gross EaR low / point / high | 191,604,312 / 191,650,897 / 249,644,115 |
-| Net EaR low / point / high | 146,839,252 / 146,878,136 / 188,844,511 |
+| Gross EaR low / point / high | 191,604,312 / 194,290,595 / 251,658,502 |
+| Net EaR low / point / high | 146,839,252 / 148,859,662 / 190,390,389 |
 
-These figures use the M6 predictions retrained after the #94 yield-anomaly fix (mean `p` 0.293, previously 0.351).
+These figures use the M6 predictions retrained after the #94 yield-anomaly fix (mean `p` 0.293, previously 0.351), and the zero-anchored M3 forecast from #92.
 
 `account_ref` values depend on the pseudonym key in use, so they differ between machines with different keys. All other values are deterministic.
 

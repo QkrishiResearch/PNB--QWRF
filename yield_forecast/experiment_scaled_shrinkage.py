@@ -35,6 +35,9 @@ from yield_forecast.train_forecast import (
     MODEL_NAMES as MODELS,  # noqa: F401  (re-exported for the other experiments)
     build_models,  # noqa: F401
     ClimatologyBaseline,
+    anchor_offsets,
+    crop_training_means,
+    target_anchor_mode,
     classify_performance,
     select_features_in_fold,
 )
@@ -44,9 +47,11 @@ SENSITIVITY_W = [0.25, 0.5, 0.75, 1.0]
 KEY = ["fold", "district_code", "crop"]
 
 
-def run(dataset, config, outdir):
+def run(dataset, config, outdir, target_anchor=None):
     with open(config, encoding="utf-8") as f:
         cfg = json.load(f)
+    if target_anchor is not None:  # same override as train_forecast.py --target-anchor (Issue #92)
+        cfg.setdefault("target_anchor", {})["mode"] = target_anchor
     target = cfg["target_column"]
     raw = pd.read_csv(dataset)
     df = raw[raw["usable_for_forward_chaining_eval"] == True].copy()  # noqa: E712
@@ -62,7 +67,8 @@ def run(dataset, config, outdir):
 
         avail = [c for c in weather if tr[c].notna().all() and te[c].notna().all()]
         sel = select_features_in_fold(tr, avail, target, fs["max_features"],
-                                      fs["max_collinearity"], fs["min_observed_fraction"])
+                                      fs["max_collinearity"], fs["min_observed_fraction"],
+                                      anchor=target_anchor_mode(cfg))
 
         gstd = float(tr[target].std(ddof=0))
         cstd = tr.groupby("crop")[target].std(ddof=0).to_dict()
@@ -70,7 +76,10 @@ def run(dataset, config, outdir):
         s_tr = tr["crop"].map(scale).fillna(gstd).values
         s_te = te["crop"].map(scale).fillna(gstd).values
 
-        clim = ClimatologyBaseline().fit(tr, target)
+        anchor = target_anchor_mode(cfg)  # Issue #92: same anchor as the main pipeline
+        means, gmean = crop_training_means(tr, target)
+        off_tr = anchor_offsets(tr, means, gmean, anchor)
+        clim = ClimatologyBaseline(anchor).fit(tr, target)
         clim_te = clim.predict(te)
         y_te = te[target].values
 
@@ -79,7 +88,7 @@ def run(dataset, config, outdir):
         sc = StandardScaler()
         X_tr = np.hstack([ohe.fit_transform(tr[cats]), sc.fit_transform(tr[sel])])
         X_te = np.hstack([ohe.transform(te[cats]), sc.transform(te[sel])])
-        y_tr_scaled = tr[target].values / s_tr
+        y_tr_scaled = (tr[target].values - off_tr) / s_tr
 
         def add(model, pred, variant, w):
             for i in range(len(te)):
@@ -134,11 +143,13 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default="ml_ready_dataset/ml_ready_dataset_v1.csv")
     ap.add_argument("--config", default="yield_forecast/models/model_config.json")
+    ap.add_argument("--target-anchor", choices=["zero", "training_mean"], default=None,
+                    help="Override target_anchor.mode from the config (Issue #92).")
     ap.add_argument("--outdir", default="yield_forecast/results/experiments")
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
 
-    p = run(a.dataset, a.config, a.outdir)
+    p = run(a.dataset, a.config, a.outdir, target_anchor=a.target_anchor)
     scaled_only = summarise(p, "scaled_target", 1.0)
     primary = summarise(p, "scaled_target+shrink", PRIMARY_W)
     comp = pd.concat([scaled_only, primary[primary.model != "Climatology"]], ignore_index=True)

@@ -3,7 +3,7 @@
 train_forecast.py - Issue #50: ML Yield-Anomaly Response Estimation Pipeline
 
 Executes forward-chaining prospective evaluation for:
-  1. Climatology Baseline (Crop-specific historical training mean)
+  1. Climatology Baseline (zero anomaly = the long-run normal; training-mean anomaly under target_anchor training_mean, Issue #92)
   2. Ridge Regression (L2 regularized linear model)
   3. Random Forest Regressor (Conservative shallow trees)
   4. XGBoost Regressor (Gradient boosted trees with L1/L2 penalties)
@@ -62,15 +62,75 @@ os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["MKL_NUM_THREADS"] = "1"
 
 
+ANCHOR_MODES = ("training_mean", "zero")
+
+
+def target_anchor_mode(config: dict) -> str:
+    """How the forecast is anchored (Issue #92).
+
+    training_mean (the original #50 design, kept for comparison): the climatology baseline predicts
+        each crop's mean training-fold anomaly, and models learn that mean as an intercept.
+        With one or two training years this carries the training years' departure forward
+        (2017 was a good year; 2018 a bad one).
+    zero (committed default since #92): the baseline predicts zero anomaly (yield = the multi-year prior mean), and models
+        are fitted on the anomaly minus its per-crop training mean, so they predict only
+        weather-driven deviations from the long-run normal.
+
+    Feature selection ranks features against the anchored target (the quantity the
+    models are fitted on). Interval residuals (in-sample and out-of-fold) are measured
+    against the RAW anomaly, the same quantity test coverage is scored on, as split-
+    conformal calibration requires. Under `zero` they therefore include the training
+    years' departure from the normal. An anchored-residual variant gave higher
+    2018-2019 coverage, but was not adopted: choosing on test-year coverage would be
+    test-set selection.
+    """
+    # A config without the key gets the committed design (zero), never the superseded one.
+    block = config.get("target_anchor") or {}
+    if not isinstance(block, dict):
+        raise ValueError(f"target_anchor must be an object like {{\"mode\": \"zero\"}}, got {block!r}")
+    mode = block.get("mode", "zero")
+    if mode not in ANCHOR_MODES:
+        raise ValueError(f"target_anchor.mode must be one of {ANCHOR_MODES}, got {mode!r}")
+    return mode
+
+
+def anchored_target(df_fit: pd.DataFrame, df_eval: pd.DataFrame, target_col: str, mode: str) -> np.ndarray:
+    """`df_eval`'s anomaly minus the per-crop means of `df_fit` (unchanged under training_mean).
+
+    The scale models are fitted and residuals are measured on.
+    """
+    if mode == "training_mean":
+        return df_eval[target_col].values  # nothing removed; no crop column needed
+    means, gmean = crop_training_means(df_fit, target_col)
+    return df_eval[target_col].values - anchor_offsets(df_eval, means, gmean, mode)
+
+
+def crop_training_means(df_train: pd.DataFrame, target_col: str) -> tuple[dict, float]:
+    means = df_train.groupby('crop')[target_col].mean().to_dict()
+    return means, (float(df_train[target_col].mean()) if len(df_train) > 0 else 0.0)
+
+
+def anchor_offsets(df: pd.DataFrame, means: dict, global_mean: float, mode: str) -> np.ndarray:
+    """Per-row value removed from the training target before fitting (0 under training_mean)."""
+    if mode == "training_mean":
+        return np.zeros(len(df))
+    return df['crop'].map(means).fillna(global_mean).values
+
+
 class ClimatologyBaseline:
-    """Predicts historical mean anomaly per crop from training fold."""
-    def __init__(self):
+    """Predicts historical mean anomaly per crop from training fold (or zero under the zero anchor)."""
+    def __init__(self, anchor: str = "zero"):
+        if anchor not in ANCHOR_MODES:
+            raise ValueError(f"ClimatologyBaseline anchor must be one of {ANCHOR_MODES}, got {anchor!r}")
         self.crop_means = {}
         self.global_mean = 0.0
+        self.anchor = anchor
 
     def fit(self, df_train: pd.DataFrame, target_col: str):
-        self.crop_means = df_train.groupby('crop')[target_col].mean().to_dict()
-        self.global_mean = float(df_train[target_col].mean()) if len(df_train) > 0 else 0.0
+        self.crop_means, self.global_mean = crop_training_means(df_train, target_col)
+        if self.anchor == "zero":
+            self.crop_means = {c: 0.0 for c in self.crop_means}
+            self.global_mean = 0.0
         return self
 
     def predict(self, df_test: pd.DataFrame) -> np.ndarray:
@@ -89,7 +149,8 @@ def select_features_in_fold(
     max_features: int = 3,
     max_collinearity: float = 0.80,
     min_observed_fraction: float = 1.0,
-    min_pairs: int = 8
+    min_pairs: int = 8,
+    anchor: str = "training_mean",
 ) -> list:
     """
     Selects top weather features strictly on the training fold.
@@ -106,7 +167,9 @@ def select_features_in_fold(
     if not valid_candidates:
         return []
 
-    y = df_train[target_col]
+    # Rank against the target the models are fitted on (Issue #92): under the zero anchor
+    # that is the anomaly minus its per-crop training mean; under training_mean, the raw anomaly.
+    y = pd.Series(anchored_target(df_train, df_train, target_col, anchor), index=df_train.index)
     corrs = []
     for col in valid_candidates:
         x_v, y_v = _pairwise_complete(df_train[col], y)
@@ -210,9 +273,12 @@ def conformal_quantile(scores, alpha=0.2):
 
 def predict_model(name, tr, te, feats, config, target, s_tr, s_te):
     """Fit `name` on tr (target divided by s_tr) and return predictions in kg/ha for te and, in-sample, for tr."""
+    anchor = target_anchor_mode(config)
     if name == "Climatology":
-        base = ClimatologyBaseline().fit(tr, target)
+        base = ClimatologyBaseline(anchor).fit(tr, target)
         return base.predict(te), base.predict(tr)
+    means, gmean = crop_training_means(tr, target)
+    off_tr = anchor_offsets(tr, means, gmean, anchor)
     cats = ["crop", "climate_zone"]
     ohe = OneHotEncoder(drop="first", sparse_output=False, handle_unknown="ignore")
     parts_tr, parts_te = [ohe.fit_transform(tr[cats])], [ohe.transform(te[cats])]
@@ -222,7 +288,7 @@ def predict_model(name, tr, te, feats, config, target, s_tr, s_te):
         parts_te.append(sc.transform(te[feats]))
     X_tr, X_te = np.hstack(parts_tr), np.hstack(parts_te)
     model = build_models(config, active_models=[name])[name]
-    model.fit(X_tr, tr[target].values / s_tr)
+    model.fit(X_tr, (tr[target].values - off_tr) / s_tr)
     return model.predict(X_te) * s_te, model.predict(X_tr) * s_tr
 
 
@@ -239,7 +305,8 @@ def oof_abs_residuals(df_train, available_features, config, target, scale_target
         inner_tr = df_train[df_train["district_code"] != dist]
         inner_te = df_train[df_train["district_code"] == dist]
         feats = select_features_in_fold(inner_tr, available_features, target, fs["max_features"],
-                                        fs["max_collinearity"], fs["min_observed_fraction"])
+                                        fs["max_collinearity"], fs["min_observed_fraction"],
+                                        anchor=target_anchor_mode(config))
         scale, g = fit_crop_scales(inner_tr, target)
         s_in_tr = inner_tr["crop"].map(scale).fillna(g).values
         s_in_te = inner_te["crop"].map(scale).fillna(g).values
@@ -248,7 +315,7 @@ def oof_abs_residuals(df_train, available_features, config, target, scale_target
         idx = [pos[i] for i in inner_te.index]
         for m in names:
             pred, _ = predict_model(m, inner_tr, inner_te, feats, config, target, s_in_tr, s_in_te)
-            res[m][idx] = np.abs(inner_te[target].values - pred)
+            res[m][idx] = np.abs(inner_te[target].values - pred)  # raw anomaly: scored like the test error
     return res
 
 
@@ -307,6 +374,7 @@ def run_training_pipeline(
     config_path: str = "yield_forecast/models/model_config.json",
     results_dir: str = "yield_forecast/results",
     scale_target: bool = None,
+    target_anchor: str = None,
     active_models: list = None,
 ):
     selected_models = list(active_models) if active_models is not None else list(MODEL_NAMES)
@@ -317,6 +385,9 @@ def run_training_pipeline(
     # 1. Load config
     with open(config_path, "r", encoding="utf-8") as f:
         config = json.load(f)
+    if target_anchor is not None:
+        config.setdefault("target_anchor", {})["mode"] = target_anchor
+    print(f"Target anchor (Issue #92): {target_anchor_mode(config)}")
 
     target_col = config["target_column"]
     if scale_target is None:
@@ -400,7 +471,8 @@ def run_training_pipeline(
             target_col=target_col,
             max_features=config["feature_selection"]["max_features"],
             max_collinearity=config["feature_selection"]["max_collinearity"],
-            min_observed_fraction=config["feature_selection"]["min_observed_fraction"]
+            min_observed_fraction=config["feature_selection"]["min_observed_fraction"],
+            anchor=target_anchor_mode(config),
         )
         print(f"Selected weather features for Fold {fold_idx}: {selected_weather}")
 
@@ -413,8 +485,11 @@ def run_training_pipeline(
             s_train = np.ones_like(s_train)
             s_test = np.ones_like(s_test)
 
-        # Baseline: Climatology
-        baseline = ClimatologyBaseline().fit(df_train, target_col)
+        # Baseline: Climatology (anchor: training_mean or zero, Issue #92)
+        anchor = target_anchor_mode(config)
+        baseline = ClimatologyBaseline(anchor).fit(df_train, target_col)
+        tr_means, tr_gmean = crop_training_means(df_train, target_col)
+        off_train = anchor_offsets(df_train, tr_means, tr_gmean, anchor)
         y_test_true = df_test[target_col].values
         base_preds = baseline.predict(df_test)
 
@@ -498,7 +573,7 @@ def run_training_pipeline(
 
         for m_name, model in model_instances.items():
             # Fit on the (optionally per-crop scaled) target; convert predictions back to kg/ha.
-            model.fit(X_train, y_train / s_train)
+            model.fit(X_train, (y_train - off_train) / s_train)
             test_preds = model.predict(X_test) * s_test
 
             mae = mean_absolute_error(y_test_true, test_preds)
@@ -707,6 +782,9 @@ if __name__ == "__main__":
                         help="Issue #7 ML-ready dataset (single shared input)")
     parser.add_argument("--config", default="yield_forecast/models/model_config.json")
     parser.add_argument("--results-dir", default="yield_forecast/results")
+    parser.add_argument("--target-anchor", choices=ANCHOR_MODES, default=None,
+                        help="Override target_anchor.mode: zero (committed default since #92) or training_mean (original #50 design). "
+                             "The experiment_*.py scripts take the same --target-anchor flag.")
     parser.add_argument("--no-scale-target", action="store_true",
                         help="Train on the raw kg/ha anomaly (original v1 behaviour)")
     args = parser.parse_args()
@@ -715,5 +793,6 @@ if __name__ == "__main__":
         dataset_path=args.dataset,
         config_path=args.config,
         results_dir=args.results_dir,
-        scale_target=False if args.no_scale_target else None
+        scale_target=False if args.no_scale_target else None,
+        target_anchor=args.target_anchor,
     )

@@ -2,9 +2,28 @@
 conftest.py for Issue #50 yield forecast tests.
 """
 import os
+import sys
+from pathlib import Path
+
 import pytest
 import numpy as np
 import pandas as pd
+
+# The yield tests use repo-relative paths and import `yield_forecast` as a package.
+# Make both work from any working directory (e.g. `cd yield_forecast && pytest tests`).
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _run_from_repo_root():
+    """Module-scoped: module fixtures also see the repo root, and the working directory
+    is restored after each yield test module, so other packages' tests are unaffected."""
+    previous = os.getcwd()
+    os.chdir(REPO_ROOT)
+    yield
+    os.chdir(previous)
 
 @pytest.fixture
 def synthetic_sample_data():

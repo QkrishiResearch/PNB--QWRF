@@ -30,6 +30,9 @@ from yield_forecast.experiment_scaled_shrinkage import MODELS, build_models
 from yield_forecast.folds import generate_folds
 from yield_forecast.train_forecast import (
     ClimatologyBaseline,
+    anchor_offsets,
+    crop_training_means,
+    target_anchor_mode,
     classify_performance,
     select_features_in_fold,
 )
@@ -37,9 +40,11 @@ from yield_forecast.train_forecast import (
 KEY = ["district_code", "year", "crop"]
 
 
-def run(dataset, config):
+def run(dataset, config, target_anchor=None):
     with open(config, encoding="utf-8") as f:
         cfg = json.load(f)
+    if target_anchor is not None:  # same override as train_forecast.py --target-anchor (Issue #92)
+        cfg.setdefault("target_anchor", {})["mode"] = target_anchor
     target = cfg["target_column"]
     fs = cfg["feature_selection"]
     raw = pd.read_csv(dataset)
@@ -58,7 +63,8 @@ def run(dataset, config):
 
             avail = [c for c in weather if tr[c].notna().all() and te[c].notna().all()]
             sel = select_features_in_fold(tr, avail, target, fs["max_features"],
-                                          fs["max_collinearity"], fs["min_observed_fraction"])
+                                          fs["max_collinearity"], fs["min_observed_fraction"],
+                                          anchor=target_anchor_mode(cfg))
 
             gstd = float(tr[target].std(ddof=0))
             cstd = tr.groupby("crop")[target].std(ddof=0).to_dict()
@@ -66,7 +72,10 @@ def run(dataset, config):
             s_tr = tr["crop"].map(scale).fillna(gstd).values
             s_te = te["crop"].map(scale).fillna(gstd).values
 
-            clim_te = ClimatologyBaseline().fit(tr, target).predict(te)
+            anchor = target_anchor_mode(cfg)  # Issue #92: same anchor as the main pipeline
+            means, gmean = crop_training_means(tr, target)
+            off_tr = anchor_offsets(tr, means, gmean, anchor)
+            clim_te = ClimatologyBaseline(anchor).fit(tr, target).predict(te)
             y_te = te[target].values
 
             ohe = OneHotEncoder(drop="first", sparse_output=False, handle_unknown="ignore")
@@ -87,10 +96,10 @@ def run(dataset, config):
             add("Climatology", "baseline", clim_te)
             for name in MODELS:
                 m = build_models(cfg)[name]
-                m.fit(X_tr, tr[target].values)
+                m.fit(X_tr, tr[target].values - off_tr)
                 add(name, "raw_target", m.predict(X_te))
                 m = build_models(cfg)[name]
-                m.fit(X_tr, tr[target].values / s_tr)
+                m.fit(X_tr, (tr[target].values - off_tr) / s_tr)
                 add(name, "scaled_target", m.predict(X_te) * s_te)
     return pd.DataFrame(recs)
 
@@ -124,11 +133,13 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default="ml_ready_dataset/ml_ready_dataset_v1.csv")
     ap.add_argument("--config", default="yield_forecast/models/model_config.json")
+    ap.add_argument("--target-anchor", choices=["zero", "training_mean"], default=None,
+                    help="Override target_anchor.mode from the config (Issue #92).")
     ap.add_argument("--outdir", default="yield_forecast/results/experiments")
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
 
-    p = run(a.dataset, a.config)
+    p = run(a.dataset, a.config, target_anchor=a.target_anchor)
     overall = summarise(p)
     overall.to_csv(os.path.join(a.outdir, "lodo_forward_chaining_comparison_v1.csv"), index=False)
     by_year = pd.concat([summarise(p, y).assign(test_year=y) for y in sorted(p.year.unique())], ignore_index=True)

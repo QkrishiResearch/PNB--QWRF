@@ -2,7 +2,7 @@
   "project": "PNB--QWRF",
   "issue": 50,
   "module": "yield_forecast",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "random_seed": 42,
   "thread_count": 1,
   "operational_taxonomy": "end_of_season_retrospective_response_estimation_diagnostic_hindcast",
@@ -17,9 +17,13 @@
     "method": "per_crop_training_fold_std",
     "note": "Models are fitted on yield anomaly / per-crop training-fold std and predictions are converted back to kg/ha. Exploratory; selected after inspecting the 2018-2019 test years, so confirm on new years."
   },
+  "target_anchor": {
+    "mode": "zero",
+    "note": "Issue #92. Models are fitted on the anomaly minus its per-crop training-fold mean and predict only deviations from the long-run normal; the climatology baseline predicts zero. The previous design (training_mean) carried the training years' departure forward: Fold 1 trains on 2017 alone, a good year, and over-predicted 2018, a bad year. Adopted after inspecting the 2018-2019 test years; confirm on new years. The training_mean results are kept in results/experiments/training_mean_anchor_v1/."
+  },
   "climatology_baseline": {
-    "definition": "Mean historical yield anomaly per crop in training fold; global training mean fallback",
-    "fallback": "global_training_mean"
+    "definition": "Zero yield anomaly: predicted yield = the forward-chaining prior-years mean (the long-run normal). Under target_anchor.mode = training_mean the baseline instead predicts each crop's mean training-fold anomaly.",
+    "fallback": "zero"
   },
   "feature_selection": {
     "method": "spearman_correlation_and_collinearity_filter",

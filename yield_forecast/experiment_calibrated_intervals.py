@@ -37,7 +37,8 @@ import pandas as pd
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from yield_forecast.folds import generate_folds, validate_folds
-from yield_forecast.train_forecast import (  # one shared implementation with the main pipeline
+from yield_forecast.train_forecast import (
+    target_anchor_mode,  # one shared implementation with the main pipeline
     MODEL_NAMES as MODELS,
     conformal_quantile,
     fit_crop_scales,
@@ -51,9 +52,11 @@ VARIANTS = ["current_in_sample_abs", "in_sample_scaled", "oof_abs", "oof_scaled"
 ALL_MODELS = ["Climatology"] + MODELS
 
 
-def run(dataset, config, alpha=ALPHA):
+def run(dataset, config, alpha=ALPHA, target_anchor=None):
     with open(config, encoding="utf-8") as f:
         cfg = json.load(f)
+    if target_anchor is not None:  # same override as train_forecast.py --target-anchor (Issue #92)
+        cfg.setdefault("target_anchor", {})["mode"] = target_anchor
     target, fs = cfg["target_column"], cfg["feature_selection"]
     raw = pd.read_csv(dataset)
     df = raw[raw["usable_for_forward_chaining_eval"] == True].copy()  # noqa: E712
@@ -67,7 +70,7 @@ def run(dataset, config, alpha=ALPHA):
         te = df[df["year"] == fold["test_year"]].copy().reset_index(drop=True)
         avail = [c for c in weather if tr[c].notna().all() and te[c].notna().all()]
         feats = select_features_in_fold(tr, avail, target, fs["max_features"], fs["max_collinearity"],
-                                        fs["min_observed_fraction"])
+                                        fs["min_observed_fraction"], anchor=target_anchor_mode(cfg))
         crop_scale, gstd = fit_crop_scales(tr, target)
         s_tr = tr["crop"].map(crop_scale).fillna(gstd).values
         s_te = te["crop"].map(crop_scale).fillna(gstd).values
@@ -76,7 +79,7 @@ def run(dataset, config, alpha=ALPHA):
 
         for m in ALL_MODELS:
             pred, pred_tr = predict_model(m, tr, te, feats, cfg, target, s_tr, s_te)
-            ins = np.abs(tr[target].values - pred_tr)           # in-sample absolute residuals (kg/ha)
+            ins = np.abs(tr[target].values - pred_tr)           # in-sample absolute residuals (kg/ha), raw anomaly
             o = oof[m]                                          # out-of-fold absolute residuals (kg/ha)
             half = {
                 "current_in_sample_abs": np.full(len(te), np.quantile(ins, 1 - alpha)),
@@ -123,11 +126,13 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default="ml_ready_dataset/ml_ready_dataset_v1.csv")
     ap.add_argument("--config", default="yield_forecast/models/model_config.json")
+    ap.add_argument("--target-anchor", choices=["zero", "training_mean"], default=None,
+                    help="Override target_anchor.mode from the config (Issue #92).")
     ap.add_argument("--outdir", default="yield_forecast/results/experiments")
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
 
-    rows, diag = run(a.dataset, a.config)
+    rows, diag = run(a.dataset, a.config, target_anchor=a.target_anchor)
     summ = summarise(rows)
     by_crop = rows.groupby(["model", "variant", "crop"], sort=False)["covered"].agg(["mean", "size"]).reset_index().rename(
         columns={"mean": "coverage", "size": "n"})
