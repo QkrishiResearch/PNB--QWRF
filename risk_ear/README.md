@@ -73,10 +73,12 @@ Current totals (996 accounts, 13 districts, 185 branches; all 9 reconciliation c
 | Measure | ₹ |
 |---|---|
 | Balance outstanding (= R1 total) | 614,273,812 |
-| Credit EaR (`balance × p`) | 217,279,573 |
-| Net credit EaR | 161,674,845 |
-| Gross EaR low / point / high | 217,279,573 / 217,326,158 / 275,916,150 |
-| Net EaR low / point / high | 161,674,845 / 161,713,730 / 204,167,592 |
+| Credit EaR (`balance × p`) | 191,604,312 |
+| Net credit EaR | 146,839,252 |
+| Gross EaR low / point / high | 191,604,312 / 191,650,897 / 249,644,115 |
+| Net EaR low / point / high | 146,839,252 / 146,878,136 / 188,844,511 |
+
+These figures use the M6 predictions retrained after the #94 yield-anomaly fix (mean `p` 0.293, previously 0.351).
 
 `account_ref` values depend on the pseudonym key in use, so they differ between machines with different keys. All other values are deterministic.
 

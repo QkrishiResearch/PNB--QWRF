@@ -3,9 +3,19 @@ sanction amount,continuous,z-score using TRAIN mean/sd (linear); raw (tree); ske
 rate of interest,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-0.00
 loan_age_days,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=0.93
 insured,binary flag,passthrough
-yield_anomaly_zscore,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-0.58
+yield_anomaly_zscore,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-0.23
+wx_kharif__rain_sum_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=1.56
+wx_kharif__longest_dry_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=0.55
+wx_kharif__max_5day_rain_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-0.03
+wx_kharif__tmax_mean_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=1.03
+wx_kharif__tmin_mean_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-0.42
+wx_kharif__hot_days_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=0.36
+wx_ne__tmax_mean_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=2.22
+wx_ne__hot_days_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=4.88
+wx_annual_crop__rain_sum_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-1.00
+wx_annual_crop__rainy_days_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-1.07
+wx_annual_crop__tmax_mean_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=1.03
+wx_annual_crop__tmin_mean_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=1.07
 climate_zone,categorical,one-hot (linear); integer code (tree); unseen level -> all zeros
 circle,categorical,one-hot (linear); integer code (tree); unseen level -> all zeros
 crop,categorical,one-hot (linear); integer code (tree); unseen level -> all zeros
-ins_active,binary flag,passthrough
-ins_days_to_expiry,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-0.64; NaN -> 0 plus explicit missing-indicator column (linear); NaN kept (tree)
