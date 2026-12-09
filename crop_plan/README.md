@@ -80,6 +80,23 @@ That is why the output is for reviewers only.
 
 The plan depends on this reviewer setting, and the table shows how.
 
+## Results on Quantum Art Montage-E (XY, p = 1, 776 shots)
+
+Montage-E caps noisy runs of this circuit (374 two-qubit gates) at 776 shots.
+
+| | Aer (exact) | Montage-E **ideal** (job dc42c328278f) | Montage-E **hardware, noisy** (job 0e7a9e8b7e84) |
+|---|---|---|---|
+| Valid plans (one crop per block) | 100% | 100% | **62.6%** |
+| Shots giving the optimum (75% groundnut, 25% rice) | 20.9% | 19.6% | **9.0%** |
+| Optimum among the valid shots | 20.9% | 19.6% | **14.4%** (random valid plan: 0.64%, so 22×) |
+| 100% groundnut among the valid shots | 20.3% | 21.3% | 19.5% |
+| Best shot is the optimum | yes | yes | **yes** |
+
+- **The signal survives the hardware noise.** Among the valid shots, the same plans lead in nearly the same order as the noiseless runs. The optimum stays 22× more frequent than chance. Over all 2²⁰ bitstrings, chance would give the optimum 4 times in a million.
+- **Noise breaks the one-crop-per-block rule in 37% of shots.** In 245 of those 290 invalid shots, only **one** block is broken, consistent with single-qubit errors. A block's validity is easy to check, so invalid shots can simply be discarded (post-selection).
+- **The optimum and "100% groundnut" are near-tied in every run.** Which one comes out most often in 776 shots is decided by chance, about 38% of the time in favour of the runner-up even without noise.
+- **This shows the method and the hardware path work. It is not a speed-up:** the instance is solved exactly on a laptop in milliseconds.
+
 ## Run
 
 ```bash
