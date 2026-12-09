@@ -18,6 +18,7 @@ from risk_layer.aggregate_risk_score import (
     compute_score_parts,
     fit_band_cutoffs,
     group_summary,
+    labelled_test_frame,
     priority_class,
     run,
     stressed_balance_capture,
@@ -127,6 +128,39 @@ def test_stressed_balance_capture():
     bal = np.array([100.0, 50.0, 300.0, 10.0])
     ranking = np.array([0.1, 0.9, 0.8, 0.2])
     assert stressed_balance_capture(y, bal, ranking, 0.5) == pytest.approx(300.0 / 400.0)
+
+
+def test_capture_splits_ties_neutrally():
+    # Rows 1 and 2 tie at the cut-off (top 2 of 4): the tie contributes half of each.
+    y = np.array([1, 1, 0, 0])
+    bal = np.array([100.0, 60.0, 40.0, 10.0])
+    ranking = np.array([0.9, 0.5, 0.5, 0.1])
+    expected = (100.0 + 0.5 * 60.0) / 160.0
+    assert stressed_balance_capture(y, bal, ranking, 0.5) == pytest.approx(expected)
+    # Reordering rows must not change the result.
+    perm = np.array([2, 0, 3, 1])
+    assert stressed_balance_capture(y[perm], bal[perm], ranking[perm], 0.5) == pytest.approx(expected)
+
+
+def test_class_matches_the_published_rounded_score():
+    # Raw score 15.99996 is published as 16.0 and must be classed Medium, not Low.
+    bal = 1e5
+    p = 0.1599996
+    scores = build_account_scores(_ear([p], [0.0], [1.0], [bal]), CUTOFFS, K)
+    assert scores.loc[0, "risk_score"] == 16.0
+    assert scores.loc[0, "priority_class"] == "Medium"
+
+
+def test_labelled_test_frame_keys_by_account_and_rejects_bad_input():
+    test = pd.DataFrame({"account number": ["A1", "A2"], "asset class": ["NPA", "Standard"]})
+    lab = labelled_test_frame(test, {"m": [0.9, 0.1], "_features": ["x"]})
+    assert lab["y_stress"].tolist() == [1, 0]
+    assert lab["m"].tolist() == [0.9, 0.1]
+    assert lab["account_ref"].str.fullmatch(r"[0-9a-f]{16}").all()
+    with pytest.raises(ValueError, match="2 test rows"):
+        labelled_test_frame(test, {"m": [0.9]})
+    with pytest.raises(ValueError, match="not unique"):
+        labelled_test_frame(test.assign(**{"account number": ["A1", "A1"]}), {})
 
 
 # --- Full pipeline ---------------------------------------------------------------------

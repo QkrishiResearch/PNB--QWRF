@@ -183,8 +183,15 @@ def assign_snapshots(
     # Move whole customers from surplus years to deficit years.
     customers = sorted(year_of.keys(), key=lambda c: (cust_size[c], cust_district[c], str(c)))
     guard = 0
+    seen_states: set[tuple] = set()
     while any(v != 0 for v in deficits.values()) and guard < 100000:
         guard += 1
+        # Stop as soon as the year counts return to an earlier state: moves are
+        # cycling, and the final check below raises a clear error instead of spinning.
+        state = tuple(sorted(deficits.items()))
+        if state in seen_states:
+            break
+        seen_states.add(state)
         moved = False
         surplus_years = [y for y, v in deficits.items() if v < 0]
         deficit_years = [y for y, v in deficits.items() if v > 0]
@@ -201,10 +208,11 @@ def assign_snapshots(
             for dst in dst_candidates:
                 if deficits[dst] <= 0:
                     continue
-                # allow move if it reduces total absolute error
+                # allow move only if it strictly reduces total absolute error
+                # (ties could flip signs back and forth without progress)
                 before = abs(deficits[src]) + abs(deficits[dst])
                 after = abs(deficits[src] + size) + abs(deficits[dst] - size)
-                if after <= before:
+                if after < before:
                     chosen = dst
                     break
             if chosen is None:

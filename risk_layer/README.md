@@ -242,8 +242,9 @@ risk_score = 100 x net exposure at risk / balance            (0 to 100)
   insurance_discount_points = 100 x min(1, p + k x shortfall) x (1 - residual)   R2 status (#73)
 ```
 
-- **Meaning.** The score is the share of the balance at risk after insurance, in percent. It is a scenario-adjusted risk index, **not** a calibrated probability and **not** an expected loss. `risk_score_low` and `risk_score_high` carry the M3 scenario range.
+- **Meaning.** The score is the share of the balance at risk after insurance, in percent. It is a forecast-adjusted risk index (M3 point forecast and range; the C1–C4 scenarios are not used yet), **not** a calibrated probability and **not** an expected loss. `risk_score_low` and `risk_score_high` carry the M3 scenario range.
 - **Priority class.** The bands are absolute, anchored to the training-split stress rate `b`, which is the share of SMA 2 or NPA in 2015–2017 (v7: `b = 0.320`). Low < 0.5b (16.0 points), Medium < b (32.0), High < 1.5b (48.0), Critical ≥ 1.5b. Only training labels are used, and there is no fixed share of Critical accounts. An account without a forecast is `Unscored_missing_forecast`, never scored as zero.
+- **Insurance lowers the class on purpose.** `b` is a before-insurance stress rate, while the score is after the insurance discount. So an actively insured loan with `p = 2b` scores about `0.9b × 100` and is Medium, not Critical.
 - **Priority rank.** Accounts are ordered by net exposure at risk in **rupees**, and 1 is first to act on. A large loan at moderate risk can outrank a small loan at high risk.
 - **Per-group `p_g`** for Problem A (#77) is in `risk_summary_by_group_v1.csv`, by district and by district × crop. Each row also has the mean score, the count of accounts in each class, and net exposure at risk.
 
@@ -303,19 +304,32 @@ python3 -m pytest risk_layer/tests/test_aggregate_risk_score.py -q
 
 ### R5 comparison model: trained account-level stress model (`trained_risk_score.py`)
 
-`aggregate_risk_score.py` retrains this model on v7 and reports it as a comparison (see the table above). `run_risk_pipeline` remains available for the v5 workflow used by `verify_risk_layer.ps1`; its `risk_score` is **not** the R5 score.
+`aggregate_risk_score.py` retrains this model on v7 and reports it as a comparison (see the table above). `run_risk_pipeline` remains available for the v5 workflow used by `verify_risk_layer.ps1`.
 
-- **Score.** `risk_score` = 100 x calibrated P(SMA 2 or NPA) from a sigmoid-calibrated logistic regression. Insurance status, insurance gap and exposure are model features, and each account's per-feature contributions are reported in `contributions`. They are not separately weighted terms, so this differs from the roadmap section 3.1 weighted-sum design, which needs weights agreed with PNB.
+To avoid confusion with R5, its outputs are named `comparison_model_*` and are written to `risk_layer/outputs/` (git-ignored):
+- `comparison_model_scores_by_account_v1.csv`
+- `comparison_model_summary_by_group_v1.csv`
+- `comparison_model_config_v1.json`
+- `comparison_model_metrics_v1.json`
+- `comparison_model_baseline_comparison_v1.{csv,json}`
+
+Its score column is `model_stress_score`, which is **not** the R5 `risk_score`.
+
+- **Score.** `model_stress_score` = 100 x calibrated P(SMA 2 or NPA) from a sigmoid-calibrated logistic regression. Insurance status, insurance gap and exposure are model features, and each account's per-feature contributions are reported in `contributions`. They are not separately weighted terms.
 - **Priority classes** are relative bands from the training distribution of calibrated probabilities: Low up to the 50th percentile, Medium to the 75th, High to the 90th, Critical above. About 10% of training accounts are Critical by construction. The bands are ranks, not absolute risk levels.
 - **Insurance features follow R2 exactly** (`r2_insurance_status`), including `expiring_within_30_days`. Records R2 would reject are `invalid_insurance_record`, and their `insurance_gap` is left missing (with an imputer indicator), never counted as uninsured.
 - **Labels are never imputed.** A missing `asset class` or `y_stress` raises an error.
 - **Upstream probabilities are not features.** `p` (Issue #72) and `scenario_adjusted_stress` are excluded to avoid stacking leakage. `p` is evaluated only as a comparison baseline. Issue #72 selected its model on the test set, so any upstream `p` inherits that limitation; this pipeline does not tune on test data.
-- **Metrics cover the shipped model.** `risk_model_metrics_v1.json` includes `logistic_calibrated_shipped`, the model that produces the scores, alongside the uncalibrated logistic, gradient-boosted, fixed-weight, `p`-only and shuffled-label comparisons. Baseline scaling uses training statistics only.
+- **No invented values.**
+  - The fixed-weight rule raises an error if a test row lacks interest rate or balance.
+  - The `p`-only baseline is evaluated only when every test row has `p`; otherwise it is skipped and the reason recorded.
+  - Group exposure with no exposure column is missing, not 0.
+- **Metrics cover the shipped model.** `comparison_model_metrics_v1.json` includes `logistic_calibrated_shipped`, the model that produces the scores, alongside the uncalibrated logistic, gradient-boosted, fixed-weight, `p`-only and shuffled-label comparisons. Baseline scaling uses training statistics only.
 - **Exposure join.** When `exposure_by_account_v1.csv` is supplied, R1 exposure is joined by verified unique `account_ref` before features are built. Unmatched, missing or duplicate references fail loudly; exposure is never filled with zero.
-- **Provenance.** `risk_score_config_v1.json` records the dataset version inferred from the input file names, the input file names and SHA-256 hashes, the score and class definitions, and the model-selection facts.
+- **Provenance.** `comparison_model_config_v1.json` records the dataset version inferred from the input file names, the input file names and SHA-256 hashes, the score and class definitions, and the model-selection facts.
 - **Pseudonyms** use the single keyed implementation in `exposure_aggregation.py`. `QWRF_PSEUDONYM_KEY` must be set; there is no default key.
 - **Temporal split.** Training years 2015-2017, test years 2018-2019; other years are rejected.
 
 ### Verification script (`verify_risk_layer.ps1`, Windows PowerShell)
 
-Set `QWRF_PSEUDONYM_KEY` (16+ bytes) first; the script stops without it. It generates v5 into a new temporary folder, runs R1 with `geography_master/geography_master_v1.csv`, runs R5, checks the outputs, and deletes only that temporary folder. It does not touch `financial_train_test_data/` or the tracked `synthetic_training_report_v5.csv`.
+Set `QWRF_PSEUDONYM_KEY` (16+ bytes) first; the script stops without it. It generates v5 into a new temporary folder, runs R1 with `geography_master/geography_master_v1.csv`, runs the v5 comparison model (`run_risk_pipeline`, not the R5 aggregated score), checks its outputs, and deletes only that temporary folder. It does not touch `financial_train_test_data/` or the tracked `synthetic_training_report_v5.csv`.

@@ -39,7 +39,7 @@ For each account that R1 does not exclude:
 - **Gross EaR** (low, point, high): `balance × min(1, p + k·shortfall)`, with `k = 0.30` (`shortfall_uplift.k_shortfall`). The production shortfall is **added on top of** the stress probability.
 - **Net EaR**: gross EaR × the insurance residual factor for the account's R2 status.
 
-**How to read the gross and net figures.** `p + k·shortfall` is a stress probability raised by a forecast production shortfall. It is a scenario-adjusted exposure index, **not** a calibrated probability and **not** an expected loss.
+**How to read the gross and net figures.** `p + k·shortfall` is a stress probability raised by a forecast production shortfall. It is a forecast-adjusted exposure index (the point forecast and the M3 range, not the C1–C4 scenarios), **not** a calibrated probability and **not** an expected loss.
 - Because the shortfall only adds, gross EaR is never below credit EaR (`balance × p`). When the forecast shows no shortfall, the two are equal; this is true for 956 of 996 accounts at the point forecast.
 - `k = 0.30` means a 100% production loss would add 30 percentage points to the stress rate. It is a synthetic assumption that needs PNB agreement.
 - **Possible double counting:** M6 already uses the realised `yield_anomaly_zscore` as a feature, so part of the weather effect may be in `p` already.

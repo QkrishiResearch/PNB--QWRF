@@ -319,14 +319,18 @@ def train_and_compare(train: pd.DataFrame, test: pd.DataFrame) -> dict:
             v = pd.to_numeric(test[col], errors="coerce")
             lo, hi = ref.min(), ref.max()
             denom = (hi - lo) if pd.notna(lo) and pd.notna(hi) and hi > lo else 1.0
-            fixed_parts.append(((v - lo) / denom).fillna(0.5).clip(0, 1) * 0.2)
+            if v.isna().any():
+                raise ValueError(f"Fixed-weight rule: {int(v.isna().sum())} test rows lack {col!r}; values are never invented")
+            fixed_parts.append(((v - lo) / denom).clip(0, 1) * 0.2)
             break
     for col in ["balance outstanding", "outstanding_exposure"]:
         if col in test.columns and col in train.columns:
             ref = pd.to_numeric(train[col], errors="coerce")
             v = pd.to_numeric(test[col], errors="coerce")
             vmax = float(ref.max()) if pd.notna(ref.max()) and float(ref.max()) > 0 else 1.0
-            fixed_parts.append((v / vmax).fillna(0.5).clip(0, 1) * 0.1)
+            if v.isna().any():
+                raise ValueError(f"Fixed-weight rule: {int(v.isna().sum())} test rows lack {col!r}; values are never invented")
+            fixed_parts.append((v / vmax).clip(0, 1) * 0.1)
             break
     if fixed_parts:
         fixed = sum(fixed_parts)
@@ -337,13 +341,13 @@ def train_and_compare(train: pd.DataFrame, test: pd.DataFrame) -> dict:
 
     if "p" in test.columns:
         # Upstream (#72) stress probability, evaluated as a comparison only; it is
-        # never a model feature. Gaps are filled from the TRAIN median when known.
+        # never a model feature. It is evaluated only when every test row has p:
+        # missing p is never filled in.
         p_baseline = pd.to_numeric(test["p"], errors="coerce")
-        train_p = pd.to_numeric(train["p"], errors="coerce") if "p" in train.columns else pd.Series(dtype=float)
-        if p_baseline.notna().any() and (p_baseline.notna().all() or train_p.notna().any()):
-            if not p_baseline.notna().all():
-                p_baseline = p_baseline.fillna(float(train_p.median()))
+        if p_baseline.notna().all():
             results["p_only_baseline"] = {"probabilities": p_baseline.to_numpy(dtype=float), "metrics": metrics(p_baseline.to_numpy(dtype=float)), "model": None}
+        else:
+            results["p_only_baseline_skipped"] = f"{int(p_baseline.isna().sum())} test rows lack p; not evaluated (no imputation)"
 
     rng = np.random.default_rng(2026)
     shuffled = y_train.to_numpy().copy()
@@ -515,7 +519,7 @@ def score_accounts(
     rows = pd.DataFrame({
         "account_ref": account_ref.astype(str),
         "predicted_stress_probability": probabilities,
-        "risk_score": np.clip(probabilities * 100.0, 0.0, 100.0),
+        "model_stress_score": np.clip(probabilities * 100.0, 0.0, 100.0),
     })
     rows["priority_class"] = [priority_class(p, thresholds) for p in probabilities]
     for column in ["district", "district_code", "zone", "climate_zone"]:
@@ -544,13 +548,14 @@ def aggregate_risk_by_group(account_scores: pd.DataFrame, group_columns: Iterabl
     if not groups:
         raise ValueError("No valid risk group identifiers were supplied")
     if "exposure" not in account_scores:
-        account_scores = account_scores.assign(exposure=0.0)
+        # Missing exposure is unknown, not zero.
+        account_scores = account_scores.assign(exposure=np.nan)
     return (
         account_scores.groupby(groups, as_index=False, dropna=False)
         .agg(
             account_count=("account_ref", "count"),
-            total_exposure=("exposure", "sum"),
-            average_risk_score=("risk_score", "mean"),
+            total_exposure=("exposure", lambda s: s.sum(min_count=len(s))),
+            average_model_stress_score=("model_stress_score", "mean"),
             p_g=("predicted_stress_probability", "mean"),
         )
         .sort_values(groups)
@@ -649,7 +654,7 @@ def run_risk_pipeline(
     thresholds = fit_priority_thresholds(train_prob)
 
     account_scores = score_accounts(calibrated_model, scoring_frame, thresholds, exposure_frame=None)
-    if (account_scores["risk_score"] < 0).any() or (account_scores["risk_score"] > 100).any():
+    if (account_scores["model_stress_score"] < 0).any() or (account_scores["model_stress_score"] > 100).any():
         raise ValueError("Risk scores outside [0, 100]")
     allowed = {"Low", "Medium", "High", "Critical"}
     if not set(account_scores["priority_class"]).issubset(allowed):
@@ -657,11 +662,11 @@ def run_risk_pipeline(
 
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
-    account_scores.to_csv(out / "risk_scores_by_account_v1.csv", index=False)
+    account_scores.to_csv(out / "comparison_model_scores_by_account_v1.csv", index=False)
     group_columns = [c for c in ["district", "district_code", "zone", "climate_zone"] if c in account_scores.columns]
     groups = aggregate_risk_by_group(account_scores, group_columns or ["district"]) if group_columns or "district" in account_scores.columns else pd.DataFrame()
     if not groups.empty:
-        groups.to_csv(out / "risk_summary_by_group_v1.csv", index=False)
+        groups.to_csv(out / "comparison_model_summary_by_group_v1.csv", index=False)
 
     config = {
         "target_definition": TARGET_DEFINITION,
@@ -671,11 +676,11 @@ def run_risk_pipeline(
             "test": {"name": Path(test_path).name, "sha256": _sha256_file(test_path)},
         },
         "score_definition": (
-            "risk_score = 100 x calibrated P(SMA 2 or NPA) from the logistic model. "
+            "model_stress_score = 100 x calibrated P(SMA 2 or NPA) from the logistic model (comparison model; NOT the R5 risk_score, see aggregate_risk_score.py). "
             "Insurance status, insurance gap and exposure enter as model features and "
             "appear in the per-account contributions; they are not separately weighted "
-            "terms. This differs from the roadmap section 3.1 weighted-sum design, which "
-            "needs weights agreed with PNB."
+            "terms. The R5 deliverable score follows roadmap section 3.1 instead: "
+            "risk_layer/aggregate_risk_score.py."
         ),
         "priority_class_definition": (
             "Relative bands from the training-split distribution of calibrated "
@@ -713,13 +718,13 @@ def run_risk_pipeline(
             "If R1 exposure is supplied, it is joined by verified account_ref before feature construction; unmatched/duplicate refs fail loudly.",
         ],
     }
-    (out / "risk_score_config_v1.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+    (out / "comparison_model_config_v1.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
 
     metrics = {
         name: value["metrics"] for name, value in results.items()
         if isinstance(value, dict) and "metrics" in value
     }
-    (out / "risk_model_metrics_v1.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    (out / "comparison_model_metrics_v1.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
 
     comparison_rows = []
     for name, value in metrics.items():
@@ -731,8 +736,8 @@ def run_risk_pipeline(
         sort_cols = [c for c in ["log_loss", "brier_score"] if c in comparison.columns]
         if sort_cols:
             comparison = comparison.sort_values(sort_cols, ascending=True)
-    comparison.to_csv(out / "risk_model_baseline_comparison_v1.csv", index=False)
-    (out / "risk_model_baseline_comparison_v1.json").write_text(comparison.to_json(orient="records", indent=2), encoding="utf-8")
+    comparison.to_csv(out / "comparison_model_baseline_comparison_v1.csv", index=False)
+    (out / "comparison_model_baseline_comparison_v1.json").write_text(comparison.to_json(orient="records", indent=2), encoding="utf-8")
 
     return {
         "account_scores": account_scores,

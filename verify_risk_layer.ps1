@@ -97,28 +97,28 @@ print('r1_rows', res['portfolio_rows'])
 
     # 6) Validate outputs
     $required = @(
-        "risk_layer\outputs\risk_scores_by_account_v1.csv",
-        "risk_layer\outputs\risk_summary_by_group_v1.csv",
-        "risk_layer\outputs\risk_score_config_v1.json",
-        "risk_layer\outputs\risk_model_metrics_v1.json",
-        "risk_layer\outputs\risk_model_baseline_comparison_v1.csv",
+        "risk_layer\outputs\comparison_model_scores_by_account_v1.csv",
+        "risk_layer\outputs\comparison_model_summary_by_group_v1.csv",
+        "risk_layer\outputs\comparison_model_config_v1.json",
+        "risk_layer\outputs\comparison_model_metrics_v1.json",
+        "risk_layer\outputs\comparison_model_baseline_comparison_v1.csv",
         "risk_layer\outputs\exposure_by_account_v1.csv"
     )
     foreach ($path in $required) {
         if (-not (Test-Path $path)) { Fail "missing output $path" } else { Pass "output present $path" }
     }
 
-    if (Test-Path "risk_layer\outputs\risk_scores_by_account_v1.csv") {
+    if (Test-Path "risk_layer\outputs\comparison_model_scores_by_account_v1.csv") {
         try {
             $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
             & $pythonCmd -c @"
 import json, pandas as pd
-d=pd.read_csv('risk_layer/outputs/risk_scores_by_account_v1.csv')
-cfg=json.load(open('risk_layer/outputs/risk_score_config_v1.json'))
+d=pd.read_csv('risk_layer/outputs/comparison_model_scores_by_account_v1.csv')
+cfg=json.load(open('risk_layer/outputs/comparison_model_config_v1.json'))
 assert len(d)>0, 'no account rows'
-assert d['risk_score'].between(0,100).all(), 'risk_score out of range'
+assert d['model_stress_score'].between(0,100).all(), 'model_stress_score out of range'
 assert set(d['priority_class'].dropna()) <= {'Low','Medium','High','Critical'}, 'invalid priority class'
-for col in ['account_ref','risk_score','priority_class','predicted_stress_probability','contributions','contribution_method','exposure']:
+for col in ['account_ref','model_stress_score','priority_class','predicted_stress_probability','contributions','contribution_method','exposure']:
     assert col in d.columns, f'missing {col}'
 assert d['account_ref'].isna().sum()==0 and (d['account_ref'].astype(str).str.strip()=='').sum()==0, 'missing account_ref'
 assert d['account_ref'].duplicated().sum()==0, 'duplicate account_ref'
@@ -130,7 +130,7 @@ assert not (contribs == '{}').any(), 'empty contributions emitted'
 parsed = [json.loads(x) for x in contribs.head(min(20,len(d)))]
 assert all(isinstance(x, dict) and len(x) > 0 for x in parsed), 'invalid contribution payloads'
 # selected model rationale recorded
-assert cfg.get('model_selection',{}).get('test_set_used_for_selection') is False, 'test-set model selection forbidden'
+assert cfg.get('model_selection',{}).get('test_set_used_for_selection_in_this_pipeline') is False, 'test-set model selection forbidden'
 assert cfg.get('contribution_method') and cfg.get('contribution_method') != 'unavailable', 'contribution method missing'
 # feature list must include exposure when R1 supplied
 assert 'outstanding_exposure' in cfg.get('feature_list',[]), 'R1 exposure not in feature list'
@@ -152,12 +152,12 @@ print('account rows', len(d))
     # cleanup: remove only the temporary v5 folder this run created
     if (Test-Path $v5Dir) { Remove-Item $v5Dir -Recurse -Force -ErrorAction SilentlyContinue }
     $generatedOutputs = @(
-        "risk_layer\outputs\risk_scores_by_account_v1.csv",
-        "risk_layer\outputs\risk_summary_by_group_v1.csv",
-        "risk_layer\outputs\risk_score_config_v1.json",
-        "risk_layer\outputs\risk_model_metrics_v1.json",
-        "risk_layer\outputs\risk_model_baseline_comparison_v1.csv",
-        "risk_layer\outputs\risk_model_baseline_comparison_v1.json",
+        "risk_layer\outputs\comparison_model_scores_by_account_v1.csv",
+        "risk_layer\outputs\comparison_model_summary_by_group_v1.csv",
+        "risk_layer\outputs\comparison_model_config_v1.json",
+        "risk_layer\outputs\comparison_model_metrics_v1.json",
+        "risk_layer\outputs\comparison_model_baseline_comparison_v1.csv",
+        "risk_layer\outputs\comparison_model_baseline_comparison_v1.json",
         "risk_layer\outputs\exposure_by_account_v1.csv",
         "risk_layer\outputs\exposure_by_district_sector_v1.csv",
         "risk_layer\outputs\exposure_by_branch_v1.csv",

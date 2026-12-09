@@ -13,7 +13,8 @@ with every part shown beside the total:
       insurance_discount_points = 100 * gross_rate * (1 - residual) (R2 #73 status)
 
 `risk_score` is the share of the balance at risk after insurance, in percent: a
-scenario-adjusted risk index, not a calibrated probability and not an expected loss.
+forecast-adjusted risk index (M3 point forecast and range; the C1-C4 scenarios are
+not used yet), not a calibrated probability and not an expected loss.
 No new weights are introduced: k and the insurance frictions are R3's documented
 synthetic assumptions.
 
@@ -51,6 +52,7 @@ if str(REPO_ROOT) not in sys.path:
 from risk_ear.exposure_at_risk import compute_exposure_at_risk, load_ear_config  # noqa: E402
 from risk_ear.inputs_loader import DEFAULT_PORTFOLIO_PATH, load_upstream_inputs  # noqa: E402
 from risk_layer.trained_risk_score import (  # noqa: E402
+    pseudonymise_account,
     calibrate_model,
     build_features,
     make_pipeline,
@@ -135,11 +137,12 @@ def build_account_scores(ear: pd.DataFrame, cutoffs: dict, k_shortfall: float) -
         "shortfall_point", "insurance_residual_factor", "credit_ear", "net_ear_low", "net_ear_point", "net_ear_high",
     ]
     out = pd.concat([ear[keep].reset_index(drop=True), parts.reset_index(drop=True)], axis=1)
+    for col in ("stress_points", "shortfall_points", "insurance_discount_points", "risk_score", "risk_score_low", "risk_score_high"):
+        out[col] = out[col].round(4)
+    # Classify the published (rounded) score, so the class always matches the number shown.
     out["priority_class"] = [priority_class(s, cutoffs) for s in out["risk_score"]]
     rank = out["net_ear_point"].rank(method="first", ascending=False, na_option="bottom")
     out["priority_rank"] = rank.astype(int)
-    for col in ("stress_points", "shortfall_points", "insurance_discount_points", "risk_score", "risk_score_low", "risk_score_high"):
-        out[col] = out[col].round(4)
     leaked = set(out.columns) & FORBIDDEN_OUTPUT_COLUMNS
     if leaked:
         raise ValueError(f"Identifier columns in R5 output: {sorted(leaked)}")
@@ -178,11 +181,33 @@ def group_summary(scores: pd.DataFrame) -> pd.DataFrame:
 # --- Evaluation ----------------------------------------------------------------------
 
 def stressed_balance_capture(y: np.ndarray, balance: np.ndarray, ranking: np.ndarray, share: float) -> float:
-    """Share of the balance on stressed loans that sits in the top `share` of accounts by `ranking`."""
-    n_top = max(1, int(round(share * len(y))))
-    order = np.argsort(-ranking, kind="stable")[:n_top]
+    """Share of the balance on stressed loans that sits in the top `share` of accounts by `ranking`.
+
+    Ties at the cut-off are split neutrally: the tied block that straddles the cut-off
+    contributes pro rata (the expected value over random tie orders), so the result never
+    depends on row order or on another ranking's order.
+    """
+    y = np.asarray(y, dtype=float)
+    balance = np.asarray(balance, dtype=float)
+    ranking = np.asarray(ranking, dtype=float)
     total = float((balance * y).sum())
-    return float((balance[order] * y[order]).sum() / total) if total > 0 else float("nan")
+    if total <= 0:
+        return float("nan")
+    n_top = max(1, int(round(share * len(y))))
+    stressed = balance * y
+    captured, taken = 0.0, 0
+    for value in np.unique(ranking)[::-1]:  # descending distinct values
+        block = ranking == value
+        size = int(block.sum())
+        if taken + size <= n_top:
+            captured += float(stressed[block].sum())
+            taken += size
+        else:
+            captured += float(stressed[block].sum()) * (n_top - taken) / size
+            break
+        if taken == n_top:
+            break
+    return captured / total
 
 
 def ranking_metrics(name: str, y: np.ndarray, balance: np.ndarray, ranking: np.ndarray, kind: str) -> dict:
@@ -213,13 +238,29 @@ def comparison_rankings(train: pd.DataFrame, test: pd.DataFrame) -> dict[str, np
     }
 
 
-def evaluate(scores: pd.DataFrame, labelled_test: pd.DataFrame, comparisons: dict) -> pd.DataFrame:
-    """Compare R5 with the baselines on the same v7 test accounts (joined by account_ref)."""
-    lab = labelled_test[["account_ref"]].copy()
-    lab["y_stress"] = stress_labels(labelled_test).to_numpy()
+def labelled_test_frame(test: pd.DataFrame, comparisons: dict) -> pd.DataFrame:
+    """Key every test row by account_ref and attach its label and comparison scores.
+
+    The comparison arrays come from the same `test` frame (same rows, same order), so
+    keying them here, from that frame's own account numbers, is exact. Everything is
+    then joined to R5 by account_ref, never by position.
+    """
+    refs = test["account number"].map(pseudonymise_account)
+    if refs.eq("").any() or refs.duplicated().any():
+        raise ValueError("Test account numbers are missing or not unique; cannot key comparison scores.")
+    lab = pd.DataFrame({"account_ref": refs.to_numpy(), "y_stress": stress_labels(test).to_numpy()})
     for name, values in comparisons.items():
-        if not name.startswith("_"):
-            lab[name] = values
+        if name.startswith("_"):
+            continue
+        values = np.asarray(values, dtype=float)
+        if len(values) != len(test):
+            raise ValueError(f"Comparison {name!r} has {len(values)} scores for {len(test)} test rows.")
+        lab[name] = values
+    return lab
+
+
+def evaluate(scores: pd.DataFrame, lab: pd.DataFrame) -> pd.DataFrame:
+    """Compare R5 with the baselines on the same v7 test accounts (joined by account_ref)."""
     df = scores.merge(lab, on="account_ref", how="left", validate="one_to_one")
     if df["y_stress"].isna().any():
         raise ValueError("Some scored accounts have no label in the v7 test set.")
@@ -276,11 +317,8 @@ def run(output_dir: Path = RESULTS_DIR, train_path: Path = TRAIN_PATH, test_path
     scores = build_account_scores(ear, cutoffs, float(ear_cfg["shortfall_uplift"]["k_shortfall"]))
     groups = group_summary(scores)
 
-    labelled = bundle.portfolio_df  # same rows/order as test, with account_ref; identifiers already dropped
-    if len(labelled) != len(test) or not (labelled["asset class"].to_numpy() == test["asset class"].to_numpy()).all():
-        raise ValueError("Labelled R3 portfolio does not match the v7 test file row for row.")
     comparisons = comparison_rankings(train, test)
-    evaluation = evaluate(scores, labelled, comparisons)
+    evaluation = evaluate(scores, labelled_test_frame(test, comparisons))
 
     config = {
         "score_definition": (
@@ -288,13 +326,15 @@ def run(output_dir: Path = RESULTS_DIR, train_path: Path = TRAIN_PATH, test_path
             "stress_points = 100 p; shortfall_points = 100 (min(1, p + k shortfall) - p); "
             "insurance_discount_points = 100 min(1, p + k shortfall) (1 - insurance_residual_factor)"
         ),
-        "interpretation": "Scenario-adjusted share of balance at risk after insurance (percent). Not a calibrated probability, not an expected loss.",
+        "interpretation": "Forecast-adjusted share of balance at risk after insurance (percent), using the M3 point forecast and range; the C1-C4 scenarios are not used yet. Not a calibrated probability, not an expected loss.",
         "parameters_source": "risk_ear/ear_config_v1.json (synthetic_assumption)",
         "k_shortfall": ear_cfg["shortfall_uplift"]["k_shortfall"],
         "insurance_frictions": {k: v for k, v in ear_cfg["insurance_frictions"].items() if k != "provenance"},
         "priority_class_definition": (
             "Absolute bands in score points anchored to the training-split stress rate b (share of SMA 2 or NPA, "
-            "2015-2017): Low < 0.5b, Medium < b, High < 1.5b, Critical >= 1.5b. Training labels only; no test data."
+            "2015-2017): Low < 0.5b, Medium < b, High < 1.5b, Critical >= 1.5b. Training labels only; no test data. "
+            "b is a before-insurance stress rate while the score is after the insurance discount, so insurance "
+            "deliberately lowers the class: an actively insured loan with p = 2b scores about 0.9b x 100 (Medium)."
         ),
         "priority_bands": cutoffs,
         "priority_rank_definition": "Order by net_ear_point in rupees, descending (1 = act first).",

@@ -1,6 +1,6 @@
 {
   "score_definition": "risk_score = 100 x net_ear_point / balance = stress_points + shortfall_points - insurance_discount_points; stress_points = 100 p; shortfall_points = 100 (min(1, p + k shortfall) - p); insurance_discount_points = 100 min(1, p + k shortfall) (1 - insurance_residual_factor)",
-  "interpretation": "Scenario-adjusted share of balance at risk after insurance (percent). Not a calibrated probability, not an expected loss.",
+  "interpretation": "Forecast-adjusted share of balance at risk after insurance (percent), using the M3 point forecast and range; the C1-C4 scenarios are not used yet. Not a calibrated probability, not an expected loss.",
   "parameters_source": "risk_ear/ear_config_v1.json (synthetic_assumption)",
   "k_shortfall": 0.3,
   "insurance_frictions": {
@@ -9,7 +9,7 @@
     "basis_risk_factor": 0.2,
     "payout_delay_penalty": 0.1
   },
-  "priority_class_definition": "Absolute bands in score points anchored to the training-split stress rate b (share of SMA 2 or NPA, 2015-2017): Low < 0.5b, Medium < b, High < 1.5b, Critical >= 1.5b. Training labels only; no test data.",
+  "priority_class_definition": "Absolute bands in score points anchored to the training-split stress rate b (share of SMA 2 or NPA, 2015-2017): Low < 0.5b, Medium < b, High < 1.5b, Critical >= 1.5b. Training labels only; no test data. b is a before-insurance stress rate while the score is after the insurance discount, so insurance deliberately lowers the class: an actively insured loan with p = 2b scores about 0.9b x 100 (Medium).",
   "priority_bands": {
     "training_stress_rate": 0.320072,
     "multipliers": {

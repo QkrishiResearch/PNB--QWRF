@@ -79,13 +79,13 @@ def test_group_aggregation():
         "account_ref": ["a", "b"],
         "district": ["A", "A"],
         "exposure": [100.0, 300.0],
-        "risk_score": [20.0, 40.0],
+        "model_stress_score": [20.0, 40.0],
         "predicted_stress_probability": [0.2, 0.4],
     })
     summary = aggregate_risk_by_group(scores, ["district"])
     assert summary.iloc[0]["account_count"] == 2
     assert summary.iloc[0]["total_exposure"] == 400.0
-    assert summary.iloc[0]["average_risk_score"] == 30.0
+    assert summary.iloc[0]["average_model_stress_score"] == 30.0
     assert summary.iloc[0]["p_g"] == pytest.approx(0.3)
 
 
@@ -167,20 +167,20 @@ def test_run_risk_pipeline_end_to_end(tmp_path, monkeypatch):
     out = tmp_path / "out"
     result = run_risk_pipeline(train_path, test_path, output_dir=out)
 
-    scores = pd.read_csv(out / "risk_scores_by_account_v1.csv")
+    scores = pd.read_csv(out / "comparison_model_scores_by_account_v1.csv")
     assert len(scores) == len(test)
-    assert scores["risk_score"].between(0, 100).all()
+    assert scores["model_stress_score"].between(0, 100).all()
     assert set(scores["priority_class"]).issubset({"Low", "Medium", "High", "Critical"})
     assert "account_ref" in scores.columns
     assert "predicted_stress_probability" in scores.columns
     # no PII
     forbidden = {"account number", "customer name", "borrowers address", "pincode"}
     assert not (forbidden & set(scores.columns))
-    assert (out / "risk_score_config_v1.json").exists()
-    assert (out / "risk_model_metrics_v1.json").exists()
-    assert (out / "risk_summary_by_group_v1.csv").exists()
-    assert (out / "risk_model_baseline_comparison_v1.csv").exists()
-    config = json.loads((out / "risk_score_config_v1.json").read_text())
+    assert (out / "comparison_model_config_v1.json").exists()
+    assert (out / "comparison_model_metrics_v1.json").exists()
+    assert (out / "comparison_model_summary_by_group_v1.csv").exists()
+    assert (out / "comparison_model_baseline_comparison_v1.csv").exists()
+    config = json.loads((out / "comparison_model_config_v1.json").read_text())
     assert config["training_years"] == [2015, 2016, 2017]
     assert config["test_years"] == [2018, 2019]
     assert "p_s is unavailable" in " ".join(config["limitations"]).lower() or any("p_s" in x for x in config["limitations"])
@@ -414,8 +414,8 @@ def test_pipeline_reports_shipped_calibrated_model_and_honest_config(tmp_path, m
     df[df["snapshot_year"] <= 2017].to_csv(train_path, index=False)
     df[df["snapshot_year"] >= 2018].to_csv(test_path, index=False)
     run_risk_pipeline(train_path, test_path, output_dir=tmp_path / "out")
-    metrics = json.loads((tmp_path / "out" / "risk_model_metrics_v1.json").read_text())
-    config = json.loads((tmp_path / "out" / "risk_score_config_v1.json").read_text())
+    metrics = json.loads((tmp_path / "out" / "comparison_model_metrics_v1.json").read_text())
+    config = json.loads((tmp_path / "out" / "comparison_model_config_v1.json").read_text())
     assert "logistic_calibrated_shipped" in metrics
     assert config["dataset_version"] == "v5"
     assert len(config["input_files"]["train"]["sha256"]) == 64
