@@ -1,0 +1,171 @@
+{
+  "label": "ILLUSTRATIVE: yield risk under design weather scenarios, income not modelled, not advice; reviewer-only",
+  "district_code": 502,
+  "district_name": "ANANTAPURAMU",
+  "crops": [
+    "groundnut",
+    "chickpea",
+    "pigeonpea",
+    "cotton",
+    "rice"
+  ],
+  "n_blocks": 4,
+  "n_qubits": 20,
+  "current_shares": {
+    "groundnut": 0.706325,
+    "chickpea": 0.10059,
+    "pigeonpea": 0.078996,
+    "cotton": 0.069923,
+    "rice": 0.044166
+  },
+  "caps": {
+    "groundnut": 0.858202,
+    "chickpea": 0.197847,
+    "pigeonpea": 0.162493,
+    "cotton": 0.140089,
+    "rice": 0.102061
+  },
+  "mu": 1.0,
+  "weather_weight": 1.0,
+  "lambda_balance": 12.825443,
+  "lambda": 12.825443,
+  "scenarios_used": [
+    "C2_BASELINE",
+    "C2_DRY_KHARIF",
+    "C2_HEAVY_RAIN_FLOOD",
+    "C2_HEAT_STRESS",
+    "C2_COMPOUND_DRY_HEAT"
+  ],
+  "scenario_weights_used": [
+    0.2,
+    0.2,
+    0.2,
+    0.2,
+    0.2
+  ],
+  "scenarios_excluded": [
+    {
+      "scenario_id": "C2_CYCLONE",
+      "exclusion_reason": "no anomaly-z target (cyclone severity is wind in knots)"
+    }
+  ],
+  "weight_basis": "C2 equal design weights renormalised over the used scenarios; not probabilities (4 of the 5 used scenarios are stress cases, so the mix is stress-weighted)",
+  "analogue_pool": "65 district-years (13 districts)",
+  "k": 10,
+  "min_n": 5,
+  "covariance": [
+    [
+      0.20121403,
+      0.15075109,
+      0.1334215,
+      0.13476345,
+      0.02507079
+    ],
+    [
+      0.15075109,
+      0.18711428,
+      0.12151934,
+      0.09872093,
+      0.03293842
+    ],
+    [
+      0.1334215,
+      0.12151934,
+      0.16686919,
+      0.07666012,
+      0.02564883
+    ],
+    [
+      0.13476345,
+      0.09872093,
+      0.07666012,
+      0.15298048,
+      0.00969345
+    ],
+    [
+      0.02507079,
+      0.03293842,
+      0.02564883,
+      0.00969345,
+      0.03577611
+    ]
+  ],
+  "weather_downside_matrix": [
+    [
+      0.006527,
+      0.01099535,
+      0.01268586,
+      0.00508165,
+      0.0016194
+    ],
+    [
+      0.01099535,
+      0.01905558,
+      0.02131662,
+      0.00923888,
+      0.00327794
+    ],
+    [
+      0.01268586,
+      0.02131662,
+      0.02474136,
+      0.00995632,
+      0.00324158
+    ],
+    [
+      0.00508165,
+      0.00923888,
+      0.00995632,
+      0.00609028,
+      0.00282186
+    ],
+    [
+      0.0016194,
+      0.00327794,
+      0.00324158,
+      0.00282186,
+      0.00159189
+    ]
+  ],
+  "onehot_penalty_P": 9.549489,
+  "energy_min": 0.24649605665671276,
+  "energy_max": 619.8537559304341,
+  "n_optimal_states": 4,
+  "config": {
+    "district_code": 502,
+    "n_crops": 5,
+    "n_blocks": 4,
+    "mu": 1.0,
+    "weather_weight": 1.0,
+    "k": 10,
+    "min_n": 5,
+    "layers": [
+      1,
+      2,
+      3
+    ],
+    "mixers": [
+      "xy"
+    ],
+    "grid": 8,
+    "maxiter": 150,
+    "seed": 98,
+    "shots": 1000,
+    "cap_margin": 0.05,
+    "staple_floor": 0.9,
+    "weather_weight_sweep": [
+      0.0,
+      0.5,
+      1.0,
+      2.0,
+      4.0,
+      8.0
+    ],
+    "k_sweep": [
+      8,
+      10,
+      13,
+      16
+    ]
+  }
+}

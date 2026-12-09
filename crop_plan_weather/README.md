@@ -1,0 +1,95 @@
+# Crop-plan QAOA with weather scenarios (Problem B, weather variant, Issue #100)
+
+> **ILLUSTRATIVE.** Yield risk under design weather scenarios only. Income, prices, costs and water are not modelled. For review by the branch manager and the agri loan officer: not advice to farmers, never a banking action, and no claim of quantum advantage.
+
+This is a **separate variant** of `crop_plan/`. The original demonstration and its results are unchanged; this folder only imports its code (inputs, QUBO, QAOA, Quantum Art submission and scoring).
+
+## What changes
+
+The original plan minimises historical yield variability, which reflects weather only implicitly. This variant adds an explicit weather term built from the C2 weather scenarios (`scenario_engine/weather_scenarios_c2_v1.csv`):
+
+```
+E(x) = x'Σx             historical yield variability (as crop_plan)
+     + λ · x'Mx          weather-scenario downside
+     + μ · |x − h|²      closeness to the current crop mix
+```
+
+- **Same problem size:** 20 qubits (4 area blocks × 5 crops), the same one-hot penalty and the same circuits. The scenarios change only the coefficients, so they add no qubits.
+- **`x'Mx`** is the weighted mean, over the scenarios, of the plan's **squared yield shortfall**. Squaring makes the severe scenarios count more, and gains in a good scenario do not offset losses.
+- **`λ = weather_weight × trace(Σ) / trace(M)`.** `weather_weight = 1` (the default, fixed before any results) gives the two risk terms the same average size. `weather_weight = 0` reproduces `crop_plan` exactly (tested).
+
+## How a weather scenario becomes a yield impact: historical analogues
+
+For each scenario, the method finds the **10 past district-years whose kharif weather was closest to it** and averages the yields each crop actually had in them, relative to that crop's normal yield in the district.
+
+- **Weather:** the five C2 dimensions (kharif rainfall, longest dry spell, 5-day extreme rain, maximum temperature and hot days, as anomaly z-scores) from `weather_feature_engineering/weather_stress_features_v1.csv`, one row per district-year: 65 district-years across 13 districts, 2015–2019.
+- **Yield:** relative yield = yield ÷ the district-crop's 5-year mean, only for district-crops with a usable yield in every year (the `crop_plan` rule).
+- **Downside** of crop *c* in scenario *s* = max(0, 1 − relative yield).
+- **Why analogues and not a model:** a ridge regression of yield on the same five weather anomalies had **negative** leave-one-year-out skill for most crops. With so little data, observed outcomes are more honest than a fitted model.
+- **No filling:** a crop seen in fewer than 5 of a scenario's analogues stops the run with an error. With 6 analogues, chickpea fails this check in the heavy-rain scenario, so the analogue sweep starts at 8.
+- **Cyclone is excluded:** its severity is wind in knots, not an anomaly z-score, so it cannot be matched. The other five scenarios keep the C2 equal design weights, renormalised to 1/5 each.
+
+### Scenario yields for Anantapuramu's crops (relative to normal, 10 analogues)
+
+| Scenario | Groundnut | Chickpea | Pigeonpea | Cotton | Rice | Mean distance (z) |
+|---|---|---|---|---|---|---|
+| Baseline (normal weather) | 0.94 | 0.85 | 0.89 | 0.90 | 0.94 | 1.43 |
+| **Dry kharif** | **0.83** | **0.73** | **0.67** | 0.89 | 0.97 | 1.55 |
+| Heavy rain / flood | 1.17 | 1.22 | 0.99 | 1.12 | 0.99 | 2.03 |
+| Heat stress | 1.03 | 1.03 | 1.04 | 0.94 | 0.97 | 1.68 |
+| Compound dry + heat | 1.03 | 0.99 | 0.99 | 0.94 | 0.95 | **2.03** |
+
+- **Dry kharif is the scenario that matters:** rainfed pulses and groundnut lose 17–33%, while rice (largely irrigated) barely moves.
+- **Heavy rain helps the rainfed crops** in these years.
+- **Compound dry + heat is not reliable:** no past district-year came close to it (mean distance 2.03 z), so its analogues are mostly ordinary years. Treat it as "no evidence", not as "no damage".
+- **"Normal weather" analogues show 6–15% below-average yields.** This is noise from the small pool, not an effect.
+- **Few independent events:** weather anomalies move together across districts in a year, so each scenario's analogues come from only 2–4 distinct years. Standard errors per cell are 0.02–0.16 (`std_error` column).
+
+## Results (Anantapuramu, 20 qubits, Aer)
+
+| Plan | Groundnut | Rice | Others | Dry-kharif shortfall | Worst scenario shortfall |
+|---|---|---|---|---|---|
+| Current mix | 71% | 4% | 25% | 18.2% | 18.2% |
+| Historical-only optimum (`crop_plan`) | 75% | 25% | 0% | 13.4% | 13.4% |
+| **Weather-aware optimum** | **75%** | **25%** | 0% | **13.4%** | **13.4%** |
+
+- **The weather scenarios confirm the original plan rather than change it.** That plan already holds 25% rice, the crop least hurt by drought, and it cuts the dry-kharif shortfall from 18.2% to 13.4%.
+- **Sensitivity:** the optimum stays the same from `weather_weight` 0 to 4 and for 8–16 analogues. Only at 8× does it move to 50% groundnut / 50% rice.
+- **QAOA (XY mixer, p = 1):** the most likely plan is the optimum, P(optimum) = **22.4%** against 0.64% for a random valid plan; approximation ratio 0.93; every sample is a valid plan.
+  - The weather term breaks the near-tie the original had between the optimum and "100% groundnut", so at p = 1 the optimum is now also the most frequent plan.
+  - At p = 2 and p = 3, P(optimum) rises (24.6%, 26.4%) but "100% groundnut" becomes the most frequent plan.
+- **The same limits as `crop_plan` apply:** the plan breaks the historical rice cap, and rice needs water the model does not see.
+
+## Outputs (`results/`)
+
+| File | Contents |
+|---|---|
+| `crop_plan_weather_scenario_yields_v1.csv` | Scenario × crop relative yield, downside, analogue count, standard error, weight |
+| `crop_plan_weather_analogues_v1.csv` | The analogue district-years of each scenario and their distance |
+| `crop_plan_weather_candidates_v1.csv` | Current, historical-only, weather-aware and QAOA plans with their shortfall per scenario |
+| `crop_plan_weather_qaoa_results_v1.csv` | QAOA quality per depth |
+| `crop_plan_weather_sensitivity_v1.csv` | Optimum across `weather_weight` and the number of analogues |
+| `crop_plan_weather_instance_v1.json` | Inputs, Σ, M, λ, scenarios used and excluded |
+| `crop_plan_weather_validation_checks_v1.csv` | 15 checks (all pass) |
+| `quantum_art/` | Hardware runs, when made (`crop_plan_weather_quantum_art_*`) |
+
+## Run (from the repository root, same environment as `crop_plan/requirements.txt`)
+
+```bash
+python -m pytest crop_plan_weather/tests -q
+python -m crop_plan_weather.run_demo                       # Aer, about 2.5 minutes
+python -m crop_plan_weather.run_demo --weather-weight 2    # stronger weather term
+
+# Quantum Art (external service; token only from the environment, never committed)
+export QART_API_KEY='<token from https://qaas.quantum-art.tech>'
+python -m crop_plan_weather.run_demo --quantum-art Montage-E --qa-only --qa-ideal       # noiseless
+python -m crop_plan_weather.run_demo --quantum-art Montage-E --qa-only                  # hardware, 776 shots
+python -m crop_plan_weather.run_demo --quantum-art Montage-E --qa-fetch <JOB_ID>        # collect a queued job
+```
+
+## Limits
+
+- The scenario weights are **design weights, not probabilities**, and 4 of the 5 used scenarios are stress cases, so the weather term is stress-weighted.
+- The analogues pool all 13 districts. A crop's response elsewhere may differ from its response in Anantapuramu.
+- Five years of data and 2–4 distinct years per scenario: the scenario yields are rough, observed associations, not causal effects or forecasts.
+- Income, prices, water and the crop caps are not in the objective; the caps and the staple floor are only checked after the fact.
