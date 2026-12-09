@@ -1,5 +1,7 @@
 # Issue #50 — Final Technical Report: Machine Learning Yield Response Estimation
 
+> **Superseded figures (Issue #92).** This report records the original #50 run, where the climatology baseline and the models were anchored at the training years' mean anomaly. Since #92 the committed pipeline anchors at zero anomaly (the long-run normal). The baseline now has scaled MAE 0.907 (was 1.033), and XGBoost is 3.3% better than it (p = 0.013), not 16%. Current figures and the reason for the change are in `yield_forecast/README.md` §5. The original outputs are kept in `results/experiments/training_mean_anchor_v1/`.
+
 **Project:** PNB QWeatherRiskF (FinQrop Agricultural Risk Platform)
 **Date:** 24 November 2026
 **Branch:** `issue-50-yield-forecast`

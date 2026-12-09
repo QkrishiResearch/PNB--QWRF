@@ -259,28 +259,29 @@ risk_score = 100 x net exposure at risk / balance            (0 to 100)
 | `risk_score_config_v1.json` | definitions, band cut-offs and the training rate behind them, parameters, input SHA-256, limitations |
 
 **Current results** (996 accounts, all scored; M6 retrained after the #94 yield-anomaly fix):
-- Mean score 22.4. Classes: Low 531, Medium 213, High 136, Critical 116.
-- The Critical accounts (12%) hold ₹6.4 crore of the ₹14.7 crore net exposure at risk.
-- **The classes separate risk.** Actual 2018–2019 stress rate (SMA 2 or NPA) by class: Low 7.7%, Medium 46.5%, High 65.4%, Critical 78.4%. The overall rate is 32%.
+- Mean score 22.6. Classes: Low 526, Medium 213, High 138, Critical 119.
+- The Critical accounts (12%) hold ₹6.6 crore of the ₹14.8 crore net exposure at risk.
+- **The forecast shortfall part is now active but small.** Since the #92 zero-anchored forecast, all 498 accounts from 2018 get shortfall points: 0.6 on average, at most 3.2. No 2019 account gets any. The forecast predicts 2018 yields only a little below normal, and `k = 0.30` scales that down further.
+- **The classes separate risk.** Actual 2018–2019 stress rate (SMA 2 or NPA) by class: Low 7.8%, Medium 45.5%, High 63.8%, Critical 79.0%. The overall rate is 32%.
 
 **Stress view** (production at the bottom of the forecast range):
 
 | | Normal | Stress view |
 |---|---|---|
-| Low / Medium / High / Critical | 531 / 213 / 136 / 116 | 364 / 302 / 151 / 179 |
-| Mean score | 22.4 | 29.4 |
-| Net exposure at risk | ₹14.7 crore | ₹18.9 crore |
+| Low / Medium / High / Critical | 526 / 213 / 138 / 119 | 362 / 302 / 152 / 180 |
+| Mean score | 22.6 | 29.6 |
+| Net exposure at risk | ₹14.8 crore | ₹19.0 crore |
 
-- 284 accounts (29%) move up at least one class; none move down. The average addition is 7.0 points.
-- The biggest moves are in dryland districts and crops: Anantapuramu (+19.2 points on average), YSR (+10.8) and Kurnool (+8.9); pearl millet (+19.2), sesamum (+14.6), groundnut (+14.3) and pigeonpea (+13.6). Their forecast ranges have the deepest downside.
+- 279 accounts (28%) move up at least one class; none move down. The average addition is 7.0 points.
+- The biggest moves are in dryland districts and crops: Anantapuramu (+18.7 points on average), YSR (+10.5) and Prakasam (+8.5); pearl millet (+19.0), sesamum (+14.4), groundnut (+13.9) and pigeonpea (+13.3). Their forecast ranges have the deepest downside.
 
 **Evaluation against the synthetic 2018–2019 labels** (`y = SMA 2 or NPA`):
 
 | Ranking | ROC AUC | PR AUC | Stressed balance in top 10% | in top 20% |
 |---|---|---|---|---|
-| **R5 risk score** | **0.875** | **0.747** | 30.3% | 47.6% |
-| **R5 priority rank (₹)** | 0.806 | 0.674 | 46.9% | 70.8% |
-| R5 stress view | 0.841 | 0.715 | 30.6% | 45.3% |
+| **R5 risk score** | **0.874** | **0.747** | 30.3% | 48.1% |
+| **R5 priority rank (₹)** | 0.806 | 0.674 | 48.0% | 71.4% |
+| R5 stress view | 0.841 | 0.714 | 30.6% | 45.2% |
 | `p` alone (M6) | 0.850 | 0.720 | 26.6% | 47.3% |
 | balance × `p` (₹) | 0.775 | 0.632 | **48.8%** | 70.5% |
 | Fixed-weight rule | 0.690 | 0.506 | 17.4% | 33.3% |
@@ -290,9 +291,9 @@ risk_score = 100 x net exposure at risk / balance            (0 to 100)
 | Trained gradient boosting | **0.882** | **0.781** | 31.1% | 54.7% |
 
 How to read this:
-- **R5 beats `p` alone (0.875 against 0.850), the fixed-weight rule and the shuffled control.** The gain over `p` comes from the insurance discount.
-- **On rupees, R5's priority rank is close to balance × `p` but not better.** It puts 46.9% of the balance on stressed loans into the top 10% of accounts, against 48.8%. The insurance discount moves insured loans down, yet some insured loans are still stressed in the synthetic labels.
-- **The stress view ranks the labels a little worse** than the normal score (0.841 against 0.875). It is a what-if view for planning, not a better predictor.
+- **R5 beats `p` alone (0.874 against 0.850), the fixed-weight rule and the shuffled control.** The gain over `p` comes from the insurance discount. The forecast shortfall does not change the ranking.
+- **On rupees, R5's priority rank is close to balance × `p` but not better.** It puts 48.0% of the balance on stressed loans into the top 10% of accounts, against 48.8%. The insurance discount moves insured loans down, yet some insured loans are still stressed in the synthetic labels.
+- **The stress view ranks the labels a little worse** than the normal score (0.841 against 0.874). It is a what-if view for planning, not a better predictor.
 - **Trained gradient boosting is slightly ahead (AUC 0.882).** The labels are generated from the same features (signal share about 0.97), so a flexible model mostly recovers the generator's rule, and it gives no additive explanation. R5 was chosen for its transparent parts and its single set of agreed parameters, not for the highest AUC on synthetic data.
 - **The calibrated logistic model now works (0.842).** Before the #94 fix, its sigmoid calibration collapsed (AUC 0.523), because the extreme training-year yield z-scores dominated the fit.
 - **The shuffled control is slightly above 0.5 (0.594),** because the features nearly determine the synthetic labels.

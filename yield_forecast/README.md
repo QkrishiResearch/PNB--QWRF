@@ -113,43 +113,79 @@ All five models are evaluated on the exact same 256 held-out out-of-fold instanc
 
 Models are trained on the yield anomaly divided by each crop's training-fold standard deviation and their predictions are converted back to kg/ha (`target_scaling` in `models/model_config.json`; `--no-scale-target` restores the raw-target run, saved in `results/experiments/raw_target_v1/`).
 
-| Model | Samples | Aggregate MAE (kg/ha) | Aggregate RMSE (kg/ha) | Scaled MAE (x crop train SD) | $\Delta$ MAE vs Base | District-clustered Wilcoxon $p$ | Better than climatology? | 80% PI coverage (legacy in-sample rule) | Verdict (derived by code) |
+### Forecast anchor (Issue #92)
+
+**The forecast is anchored at the long-run normal** (`target_anchor.mode = "zero"` in `models/model_config.json`):
+- **Climatology** predicts zero anomaly, so predicted yield equals the forward-chaining prior-years mean.
+- **The models** are fitted on the anomaly minus its per-crop training-fold mean, so they predict only weather-driven deviations from the normal.
+
+**Why the anchor changed.** The previous design (`training_mean`) made both the baseline and the models carry the training years' average departure forward.
+- Fold 1 trains on 2017 alone. 2017 was a good year: 65% of district-crops were above their 5-year mean, and the median was +5%.
+- Fold 1 tests on 2018, a bad year: 30% were above, and the median was −11%.
+- Under the old anchor every model predicted above-normal yield for 82–99% of 2018 rows, and over-predicted 2018 by a median of 265–445 kg/ha.
+- The #51 production forecast then showed yield below baseline for only 7% of rows, against 53% actually below. As a result, the production-shortfall part of R3 and R5 barely moved.
+
+**What it changed:**
+
+| | Old anchor (`training_mean`) | Zero anchor |
+|---|---|---|
+| XGBoost scaled MAE | 0.938 | **0.878** |
+| Climatology (reference) scaled MAE | 1.033 | **0.907** |
+| XGBoost median 2018 over-prediction | +265 kg/ha | +130 kg/ha |
+| XGBoost 2018 rows predicted below normal | 2% | 100% |
+| XGBoost direction accuracy (above or below normal) | about 45% | **67%** |
+| XGBoost scaled MAE vs its climatology | −9.1% (p = 0.0007) | −3.3% (p = 0.013) |
+
+- **The remaining 2018 bias (+130 kg/ha) is the regime shift itself.** No model trained only on 2017 could foresee it.
+- **The old results are kept** in `results/experiments/training_mean_anchor_v1/`. They include the prediction, metric and production files, and the calibrated-interval experiment as it was.
+- **The zero anchor was adopted after inspecting the 2018–2019 test years**, like target scaling (finding 3 below), and could not be validated on training folds: Fold 1 has a single training year. Confirm it on new years.
+
+### Results (zero anchor)
+
+| Model | Samples | Aggregate MAE (kg/ha) | Aggregate RMSE (kg/ha) | Scaled MAE (x crop train SD) | $\Delta$ scaled MAE vs base | District-clustered Wilcoxon $p$ | Better than climatology? | 80% PI coverage (calibrated / in-sample) | Verdict (derived by code) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Climatology Baseline** | 256 | 1,341.91 | 3,787.98 | 1.033 | 0.00 | 1.0000 | Reference | 71.9% | Reference |
-| **XGBoost** | 256 | 1,122.88 | 3,304.92 | 0.938 | -219.03 (-16.32%) | 0.0007 | YES | 74.2% | Significantly better |
-| **RandomForest** | 256 | 1,174.28 | 3,527.83 | 0.950 | -167.64 (-12.49%) | 0.0017 | YES | 74.2% | Significantly better |
-| **CatBoost** | 256 | 1,180.39 | 3,494.07 | 0.956 | -161.53 (-12.04%) | 0.0046 | YES | 72.7% | Significantly better |
-| **Ridge Regression** | 256 | 1,360.56 | 4,032.09 | 0.986 | +18.65 (+1.39%) | 0.1099 | NO | 73.8% | Not distinguishable |
+| **Climatology Baseline (zero anomaly)** | 256 | 1,037.83 | 2,921.22 | 0.907 | 0.000 | 1.0000 | Reference | 75.8% / 79.3% | Reference |
+| **XGBoost** | 256 | 1,080.86 | 3,179.81 | 0.878 | −0.030 (−3.3%) | 0.0134 | YES | 77.3% / 79.3% | Significantly better |
+| **CatBoost** | 256 | 1,103.23 | 3,220.57 | 0.885 | −0.022 (−2.4%) | 0.0803 | NO | 76.6% / 80.5% | Not distinguishable |
+| **RandomForest** | 256 | 1,114.95 | 3,310.60 | 0.887 | −0.021 (−2.3%) | 0.1099 | NO | 74.2% / 79.3% | Not distinguishable |
+| **Ridge Regression** | 256 | 1,170.75 | 3,590.88 | 0.924 | +0.017 (+1.8%) | 0.5879 | NO | 75.0% / 81.3% | Not distinguishable |
 
 Results are reproducible only with the exact package versions pinned in `yield_forecast/requirements.txt` (Python 3.12).
 
 ### Honest Statistical Findings:
-1. **Target scaling drives the result.** With the raw kg/ha target (saved in `results/experiments/raw_target_v1/`) every model was significantly *worse* than climatology (scaled MAE 1.31-4.59 vs 1.03). Sugarcane's anomaly SD (~10,300 kg/ha) is about ten times that of rabi sorghum (~970), so a pooled fit on the raw target is mostly learning sugarcane. Scaling each crop's target by its training-fold SD reverses the ranking.
-2. **Size of the gain is modest.** The tree models cut crop-scaled error by about 7-9% versus climatology and beat it on 56-59% of individual rows. Ridge is not distinguishable from climatology.
-3. **Selected after seeing the test years.** The scaling idea was adopted after inspecting the 2018-2019 results, and several variants were compared. The p-values are therefore optimistic. A forward-chaining leave-one-district-out check (`experiment_lodo.py`, 12-13 districts better for CatBoost/XGBoost, +7-8% skill) supports it but reuses the same two test years. A five-year check (below) did **not** confirm the size of the gain: it shrinks to about 2-3% and is not significant.
+1. **Target scaling drives the result.** With the raw kg/ha target (saved in `results/experiments/raw_target_v1/`, under the old anchor), every model was significantly *worse* than climatology (scaled MAE 1.31–4.59 against 1.03). Sugarcane's anomaly SD (~10,300 kg/ha) is about ten times that of rabi sorghum (~970), so a pooled fit on the raw target mostly learns sugarcane. Scaling each crop's target by its training-fold SD reverses the ranking.
+2. **The gain over a proper climatology is small.**
+   - Against the zero-anomaly baseline, only XGBoost is significantly better on crop-scaled error (−3.3%), beating it on 62% of rows. CatBoost and RandomForest are about 2% better but not significant, and Ridge is worse.
+   - **In raw kg/ha every model is worse than climatology** (XGBoost +4.1%), driven by sugarcane (−10.9% skill).
+   - The earlier "−16% versus climatology" headline was measured against a baseline that carried 2017's good year into 2018.
+3. **Chosen after seeing the test years.** Both target scaling and the zero anchor were adopted after inspecting the 2018–2019 results, and several variants were compared, so the p-values are optimistic.
+   - A forward-chaining leave-one-district-out check (`experiment_lodo.py`, run under the old anchor) supported scaling but reused the same two test years.
+   - A five-year check (below) did **not** confirm the size of the gain: it shrinks to about 2–3% and is not significant.
 4. **Significance test.** Per-district mean differences in scaled absolute error are tested with a two-sided Wilcoxon signed-rank test across the 13 districts (rows within a district, year and crop are clustered). With 13 districts the smallest attainable $p$ is 0.000244. Only two test years exist, so $p$-values are indicative.
-5. **Fold reversal.** XGBoost beats climatology in both folds on pooled MAE; RandomForest, CatBoost and Ridge beat it in Fold 1 (2018) but not Fold 2 (2019).
-6. **Not a usable predictor yet.** $R^2$ is negative for every model (best: XGBoost -0.312). Direction accuracy (above/below normal) is about 42-49%, i.e. chance. The models reduce the size of errors but do not predict the sign of the anomaly.
+5. **Fold reversal.** In kg/ha, XGBoost, CatBoost and Ridge beat climatology in Fold 1 (2018), and every model is worse in Fold 2 (2019).
+6. **Still not a usable predictor.** $R^2$ is negative for every model (best: XGBoost −0.215).
+   - Direction accuracy (above or below normal) rose from about chance (42–49%) to **58–67%**. The year-level direction is right: 2018 was predicted below normal and 2019 above.
+   - That rests on two test years, so it is one correct call per year, not a demonstrated skill.
 
 ### Per-crop results (crop-scaled error, skill vs climatology)
 
-Skill is `100 x (1 - model scaled MAE / climatology scaled MAE)` per crop; positive means better than the crop-mean baseline. A crop is flagged **low-sample** when its smallest fold has fewer than 10 test rows (project threshold in `model_config.json`, above Issue 5's `MIN_N` of 8); read flagged crops with caution. Per-crop numbers rest on 16 to 26 test rows, so they are descriptive, not significance-tested.
+Skill is `100 x (1 - model scaled MAE / climatology scaled MAE)` per crop; positive means better than the zero-anomaly climatology (the long-run normal). A crop is flagged **low-sample** when its smallest fold has fewer than 10 test rows (project threshold in `model_config.json`, above Issue 5's `MIN_N` of 8); read flagged crops with caution. Per-crop numbers rest on 16 to 26 test rows, so they are descriptive, not significance-tested.
 
 | Crop | Test rows | Districts | Min fold rows | Low-sample flag | CatBoost | RandomForest | Ridge | XGBoost | XGBoost beats climatology on |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| chickpea | 22 | 11 | 11 | no | +6.6% | +7.5% | +6.3% | **+7.9%** | 55% of rows |
-| finger_millet | 20 | 10 | 10 | no | -1.9% | -2.9% | -1.8% | **-2.4%** | 45% of rows |
-| groundnut | 26 | 13 | 13 | no | +10.3% | +11.3% | +5.1% | **+11.6%** | 62% of rows |
-| maize | 26 | 13 | 13 | no | +24.6% | +23.8% | +8.6% | **+27.3%** | 77% of rows |
-| pearl_millet | 22 | 11 | 11 | no | +6.8% | +7.5% | +12.9% | **+8.3%** | 45% of rows |
-| pigeonpea | 26 | 13 | 13 | no | +2.3% | +4.5% | +4.1% | **+4.0%** | 50% of rows |
-| rabi_sorghum | 16 | 8 | 8 | **yes** | -0.8% | +0.1% | -2.3% | **+5.9%** | 75% of rows |
-| rice | 26 | 13 | 13 | no | +0.3% | +1.5% | +6.4% | **+1.7%** | 54% of rows |
-| sesamum | 24 | 12 | 12 | no | -1.1% | -2.5% | -6.1% | **-3.2%** | 42% of rows |
-| sugarcane | 26 | 13 | 13 | no | +12.0% | +12.6% | -5.3% | **+17.2%** | 65% of rows |
-| sunflower | 22 | 11 | 11 | no | +18.6% | +19.7% | +13.9% | **+20.9%** | 86% of rows |
+| chickpea | 22 | 11 | 11 | no | +3.9% | +4.2% | -1.5% | **+4.3%** | 73% of rows |
+| finger_millet | 20 | 10 | 10 | no | -1.7% | -3.1% | +0.9% | **-1.1%** | 40% of rows |
+| groundnut | 26 | 13 | 13 | no | +5.1% | +4.4% | +9.2% | **+6.7%** | 54% of rows |
+| maize | 26 | 13 | 13 | no | +18.3% | +15.8% | -1.8% | **+17.6%** | 77% of rows |
+| pearl_millet | 22 | 11 | 11 | no | +5.7% | +5.7% | +9.2% | **+7.0%** | 64% of rows |
+| pigeonpea | 26 | 13 | 13 | no | -0.6% | +1.5% | -13.3% | **+0.9%** | 73% of rows |
+| rabi_sorghum | 16 | 8 | 8 | **yes** | -4.3% | -4.9% | -22.8% | **-1.8%** | 69% of rows |
+| rice | 26 | 13 | 13 | no | +2.5% | +4.4% | +7.6% | **+4.5%** | 62% of rows |
+| sesamum | 24 | 12 | 12 | no | +1.2% | -1.2% | -6.5% | **-1.6%** | 50% of rows |
+| sugarcane | 26 | 13 | 13 | no | -13.7% | -15.1% | -18.7% | **-10.9%** | 35% of rows |
+| sunflower | 22 | 11 | 11 | no | +7.8% | +9.3% | +1.9% | **+8.7%** | 86% of rows |
 
-XGBoost improves on climatology in 9 of 11 crops. The gain is concentrated (maize, sunflower, sugarcane) and two crops (finger_millet, sesamum) are slightly worse than climatology, so the pooled average hides real heterogeneity.
+XGBoost improves on the zero-anomaly climatology in 7 of 11 crops (zero anchor). The gain is concentrated in maize (+17.6%), sunflower and pearl millet. Sugarcane is clearly worse (−10.9%), and finger millet, sesamum and rabi sorghum are slightly worse, so the pooled average hides real heterogeneity. Under the old anchor, sugarcane was one of the best crops (+17.2%).
 
 **Why selection is pooled, not per crop.** Issue #7's forward-chaining version of Issue 5's per-crop selection (`fc_*`) yields at least one predictor for only 48 of the 256 test rows (19%), and none for 16 rows (`rabi_sorghum`, which Issue 5's row filter drops). A per-crop-predictor model could therefore act on under a fifth of the evaluation, so the pipeline selects features pooled across crops inside each forward-chaining fold.
 
