@@ -1,0 +1,109 @@
+"""Tests for C5 scenario re-scoring (Issue #93)."""
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from scenario_engine import scenario_rescoring as c5
+
+OUT = Path(c5.__file__).resolve().parent
+STRESS = ["C2_DRY_KHARIF", "C2_HEAT_STRESS", "C2_COMPOUND_DRY_HEAT"]
+
+
+def test_signs_come_from_the_generator_rules():
+    signs = c5.documented_signs()
+    assert signs["wx_kharif__rain_sum_z"] == -1
+    assert signs["wx_kharif__longest_dry_z"] == 1
+    assert signs["wx_kharif__tmax_mean_z"] == 1
+    assert signs["wx_kharif__hot_days_z"] == 1
+    assert signs["wx_kharif__max_5day_rain_z"] == 1
+    assert signs["yield_anomaly_zscore"] == -1
+
+
+def test_conflicting_rules_are_rejected(tmp_path):
+    cfg = json.loads(c5.GENERATOR_CONFIG.read_text(encoding="utf-8"))
+    cfg["crop_weather_stress_rules"]["maize"]["weights"]["kharif__rain_sum"] = 0.4  # others are negative
+    path = tmp_path / "cfg.json"
+    path.write_text(json.dumps(cfg), encoding="utf-8")
+    with pytest.raises(ValueError, match="disagree"):
+        c5.documented_signs(path)
+
+
+def _frame():
+    return pd.DataFrame({
+        "wx_kharif__rain_sum_z": [-2.0, 0.5, np.nan],
+        "wx_kharif__longest_dry_z": [2.0, 0.0, 1.0],
+        "wx_kharif__max_5day_rain_z": [0.0, 0.0, 0.0],
+        "wx_kharif__tmax_mean_z": [0.0, 0.0, 0.0],
+        "wx_kharif__hot_days_z": [0.0, 0.0, 0.0],
+        "yield_anomaly_zscore": [1.0, -3.0, 0.5],
+    })
+
+
+def test_scenario_is_never_milder_and_keeps_missing_values():
+    row = pd.Series({"rainfall_anomaly_z": -1.2, "dry_spell_anomaly_z": 1.3, "extreme_rain_anomaly_z": 0.0,
+                     "temperature_anomaly_z": 0.0, "hot_days_anomaly_z": 0.0})
+    out = c5.apply_scenario(_frame(), row)
+    assert out["wx_kharif__rain_sum_z"].iloc[0] == -2.0      # already drier: unchanged
+    assert out["wx_kharif__rain_sum_z"].iloc[1] == -1.2      # pushed to the target
+    assert np.isnan(out["wx_kharif__rain_sum_z"].iloc[2])    # missing stays missing
+    assert out["wx_kharif__longest_dry_z"].tolist() == [2.0, 1.3, 1.3]
+    assert out["yield_anomaly_zscore"].tolist() == [1.0, -3.0, 0.5]  # no yield link by default
+
+
+def test_baseline_scenario_changes_nothing_and_yield_link_is_explicit():
+    zero = pd.Series({d: 0.0 for d in c5.DIM_FEATURE})
+    pd.testing.assert_frame_equal(c5.apply_scenario(_frame(), zero, yield_link_z=-1.28), _frame())
+    dry = pd.Series({**{d: 0.0 for d in c5.DIM_FEATURE}, "dry_spell_anomaly_z": 1.3})
+    out = c5.apply_scenario(_frame(), dry, yield_link_z=-1.28)
+    assert out["yield_anomaly_zscore"].tolist() == [-1.28, -3.0, -1.28]
+
+
+def test_constrained_model_is_monotone_in_documented_directions():
+    X_tr, X_te, y_tr, *_rest, feats = c5.load_matrices()
+    signs = c5.documented_signs()
+    model = c5.make_model(feats, signs).fit(X_tr, y_tr)
+    sample = X_te.head(50)
+    for feat, sign in signs.items():
+        lo, hi = sample.copy(), sample.copy()
+        lo[feat], hi[feat] = -2.0, 2.0
+        diff = model.predict_proba(hi)[:, 1] - model.predict_proba(lo)[:, 1]
+        assert (sign * diff >= -1e-9).all(), feat
+
+
+@pytest.fixture(scope="module")
+def committed():
+    return (pd.read_csv(OUT / "scenario_stress_by_account_c5_v1.csv"),
+            pd.read_csv(OUT / "scenario_stress_summary_c5_v1.csv").set_index("scenario_id"))
+
+
+def test_committed_baseline_reproduces_m6_and_stress_scenarios_never_lower_p(committed):
+    acc, summ = committed
+    np.testing.assert_allclose(acc["p_s__C2_BASELINE"], acc["p_m6"], atol=1e-6)
+    for sid in STRESS:
+        assert (acc[f"p_s__{sid}"] >= acc["p_m6"] - 1e-6).all(), sid
+        assert summ.loc[sid, "wrong_direction_c5"] == 0.0
+        # Mean R5 score cannot fall: score = 100 r min(1, p + k s) is non-decreasing in p.
+        assert summ.loc[sid, "mean_p_s"] >= summ.loc[sid, "mean_p_m6"]
+    assert summ.loc["C2_HEAVY_RAIN_FLOOD", "mean_p_s"] >= summ.loc["C2_HEAVY_RAIN_FLOOD", "mean_p_m6"]
+
+
+def test_committed_weighted_view_and_no_identifiers(committed):
+    acc, summ = committed
+    weighted = sum(summ.loc[sid, "weight"] * acc[f"p_s__{sid}"] for sid in summ.index)
+    np.testing.assert_allclose(acc["p_s__weighted"], weighted, atol=1e-5)
+    forbidden = {"account number", "customer ID", "customer name", "borrowers address", "pincode", "account_ref"}
+    assert not forbidden & set(acc.columns)
+
+
+def test_pipeline_reproduces_committed_outputs(tmp_path):
+    res = c5.run(out_dir=tmp_path)
+    for name in ("scenario_stress_by_account_c5_v1.csv", "scenario_stress_by_group_c5_v1.csv"):
+        pd.testing.assert_frame_equal(pd.read_csv(tmp_path / name), pd.read_csv(OUT / name))
+    # The M6-direct comparison needs the git-ignored M6 model file; compare everything else.
+    drop = ["direction_agreement_m6_direct", "wrong_direction_m6_direct"]
+    pd.testing.assert_frame_equal(pd.read_csv(tmp_path / "scenario_stress_summary_c5_v1.csv").drop(columns=drop),
+                                  pd.read_csv(OUT / "scenario_stress_summary_c5_v1.csv").drop(columns=drop))
+    assert res["metrics"]["constraints"] == c5.documented_signs()

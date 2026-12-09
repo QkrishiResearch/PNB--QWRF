@@ -1,0 +1,26 @@
+{
+  "constraints": {
+    "wx_kharif__rain_sum_z": -1,
+    "wx_kharif__longest_dry_z": 1,
+    "wx_kharif__tmax_mean_z": 1,
+    "wx_ne__tmax_mean_z": 1,
+    "wx_ne__hot_days_z": 1,
+    "wx_kharif__hot_days_z": 1,
+    "wx_kharif__tmin_mean_z": 1,
+    "wx_kharif__max_5day_rain_z": 1,
+    "wx_annual_crop__rainy_days_z": -1,
+    "wx_annual_crop__rain_sum_z": -1,
+    "wx_annual_crop__tmax_mean_z": 1,
+    "yield_anomaly_zscore": -1
+  },
+  "cv_log_loss_constrained": 0.652531,
+  "cv_log_loss_unconstrained": 0.621207,
+  "test_auc_constrained": 0.823907,
+  "test_auc_unconstrained": 0.845742,
+  "test_auc_m6_p": 0.850173,
+  "test_log_loss_constrained": 0.52213,
+  "test_log_loss_m6_p": 0.454151,
+  "selection_note": "Constrained model settings fixed to M6's CV-selected XGBoost; test metrics reported, not used to choose.",
+  "yield_link_z": null,
+  "xgboost_version": "3.4.1"
+}

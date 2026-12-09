@@ -45,6 +45,54 @@ The Cartesian product of the six weather and three insurance scenarios: 18 scena
 - **Reduction:** exact duplicate-signature coalescing. Only rows with identical weather and insurance scenario IDs may be merged (weights summed). All 18 current combinations are distinct and kept.
 - For weighted-sum QUBO objectives, scenarios change coefficients and add no qubits, so no scenario-count cap is applied. A cap would need its own justification if nonlinear worst-case or tail-risk terms are added.
 
+## C5 scenario re-scoring (`scenario_rescoring.py`, Issue #93)
+
+Turns a C2 weather scenario into a scenario-adjusted stress probability `p_s` per account (roadmap §3.1), and `p_g_s` per district × crop for Problem A.
+
+**Why not re-score M6 directly.** Re-scoring the #72 asset-class model on the C2 scenarios moves stress the wrong way. Holding everything else fixed, M6 lowers P(SMA 2 or NPA) as the kharif dry spell lengthens. Compared with the data generator's own weather rule, on the accounts that rule moves:
+
+| Scenario | M6 re-scored directly: wrong direction | C5: wrong direction | C5: share of accounts up / down | C5: mean change in p |
+|---|---|---|---|---|
+| Dry kharif | 64% | **0%** | 57% / 0% | +0.5 pt |
+| Heat stress | 38% | **0%** | 32% / 0% | +0.2 pt |
+| Dry + heat | 76% | **0%** | 67% / 0% | +0.8 pt |
+| Heavy rain / flood | 27% | 16% | 38% / 31% | +0.1 pt |
+
+Flood moves both ways in the generator as well: more total rain lowers stress for rain-limited crops, and extreme rain raises it for others.
+
+**Method:**
+- **Directions** are read from the generator's crop-weather rules (`synthetic_training_config_v6.json`). Every crop gives a weather variable the same sign, and the code raises an error if two crops ever disagree:
+  - less kharif rain or fewer rainy days → more stress;
+  - more dry days, higher temperature, more hot days or more extreme rain → more stress;
+  - a yield shortfall → more stress.
+  
+  These are assumptions built into the synthetic data, not proven agronomic effects.
+- **A binary stress model** P(SMA 2 or NPA) is fitted on the v7 training years. It uses M6's features and M6's CV-selected XGBoost settings, plus monotonic constraints with those signs.
+- **Scenario application:** a scenario sets each stressed dimension to "at least this bad". The value never becomes milder than the account's observed weather, and a missing value stays missing.
+- **`p_s = clip(p_M6 + q(scenario) − q(observed), 0, 1)`**, where `q` is the constrained model. The baseline (and cyclone) scenarios reproduce M6's `p` exactly. Because R5's score is non-decreasing in `p`, no dry, heat or compound scenario can lower an account's R5 score.
+- **Weather-to-yield link: none by default.** This matches the generator, where the yield anomaly is an independent input. `--yield-link-z` sets the yield anomaly to at most that value in stressed scenarios, as an explicit assumption.
+  - With `−1.28` (a 10th-percentile shortfall), every stress scenario adds about **+22 points**, and dry, heat and flood become indistinguishable, because yield dominates the stress model.
+  - Turning it on is a decision for the project owner and PNB.
+
+**Limits:**
+- **The effects are small.** The model can only learn weather from 13 districts × 3 training years, so scenario changes are under 1 point on average.
+- **The constraints cost some fit:**
+
+  | | Constrained | Unconstrained |
+  |---|---|---|
+  | Training CV log-loss | 0.653 | 0.621 |
+  | Test AUC | 0.824 | 0.846 (M6's `p`: 0.850) |
+
+  The data does not show the documented weather effects strongly at district-year level. The constrained model is used only for scenario *changes*; `p` itself stays M6's.
+- **Version:** outputs depend on the xgboost version (recorded in the model JSON; generated with 3.4.1, the version #72's committed models came from).
+- **Cyclone:** C2_CYCLONE has no anomaly dimensions (cyclone severity is in knots), so it leaves `p` unchanged here.
+
+**Outputs:**
+- `scenario_stress_by_account_c5_v1.csv`: non-identifying link columns, crop, district, `p_m6`, `p_s__<scenario>`, and `p_s__weighted` (the C2 design weights).
+- `scenario_stress_by_group_c5_v1.csv`: district × crop `p_g`, and `p_g_s` per scenario and weighted.
+- `scenario_stress_summary_c5_v1.csv`: per-scenario mean change, shares up and down, and direction checks against the generator for C5 and for M6 re-scored directly.
+- `scenario_stress_model_c5_v1.json`: constraints, CV and test metrics, yield-link setting, xgboost version.
+
 ## Outputs
 
 - `forecast_samples_c1_v1.csv`
@@ -54,6 +102,7 @@ The Cartesian product of the six weather and three insurance scenarios: 18 scena
 - `insurance_scenarios_c3_v1.csv`
 - `insurance_coverage_groups_c3_v1.csv`
 - `scenario_set_v1.csv`
+- `scenario_stress_by_account_c5_v1.csv`, `scenario_stress_by_group_c5_v1.csv`, `scenario_stress_summary_c5_v1.csv`, `scenario_stress_model_c5_v1.json` (C5)
 
 ## Run (from the repository root)
 
@@ -61,5 +110,6 @@ The Cartesian product of the six weather and three insurance scenarios: 18 scena
 python -m pytest scenario_engine/tests -v
 python -m scenario_engine.forecast_sampler        # C1
 python -m scenario_engine.scenario_set_builder    # C2 and C4
+python -m scenario_engine.scenario_rescoring      # C5 (needs the #72 FE v1 matrices and M6 predictions)
 QWRF_PSEUDONYM_KEY='<secret, 16+ bytes>' python -m scenario_engine.insurance_scenarios   # C3
 ```
