@@ -230,7 +230,80 @@ Run the command above to validate the current implementation. The tests use synt
 
 > **Disclaimer**: This module processes a synthetic dataset generated for development purposes. It does not represent validated financial analysis of actual Punjab National Bank (PNB) customer data. All figures, exclusion counts, and reconciliation results apply solely to the synthetic portfolio.
 
-### R5: trained account-level risk score (`trained_risk_score.py`)
+### R5: aggregated account risk score and priority class (`aggregate_risk_score.py`)
+
+R5 turns R3 exposure at risk (`risk_ear/`, Issue #74) into one score per account, with its parts shown beside the total. It introduces **no new weights**: the shortfall uplift `k = 0.30` and the insurance frictions come from `risk_ear/ear_config_v1.json`, where they are documented as synthetic assumptions.
+
+```
+risk_score = 100 x net exposure at risk / balance            (0 to 100)
+           = stress_points + shortfall_points - insurance_discount_points
+  stress_points             = 100 x p                          p = P(SMA 2) + P(NPA), M6 (#72)
+  shortfall_points          = 100 x (min(1, p + k x shortfall) - p)        M3 forecast (#51)
+  insurance_discount_points = 100 x min(1, p + k x shortfall) x (1 - residual)   R2 status (#73)
+```
+
+- **Meaning.** The score is the share of the balance at risk after insurance, in percent. It is a scenario-adjusted risk index, **not** a calibrated probability and **not** an expected loss. `risk_score_low` and `risk_score_high` carry the M3 scenario range.
+- **Priority class.** The bands are absolute, anchored to the training-split stress rate `b`, which is the share of SMA 2 or NPA in 2015–2017 (v7: `b = 0.320`). Low < 0.5b (16.0 points), Medium < b (32.0), High < 1.5b (48.0), Critical ≥ 1.5b. Only training labels are used, and there is no fixed share of Critical accounts. An account without a forecast is `Unscored_missing_forecast`, never scored as zero.
+- **Priority rank.** Accounts are ordered by net exposure at risk in **rupees**, and 1 is first to act on. A large loan at moderate risk can outrank a small loan at high risk.
+- **Per-group `p_g`** for Problem A (#77) is in `risk_summary_by_group_v1.csv`, by district and by district × crop. Each row also has the mean score, the count of accounts in each class, and net exposure at risk.
+
+**Outputs** (`risk_layer/results/`, v7 test accounts 2018–2019):
+
+| File | Content |
+|---|---|
+| `risk_scores_by_account_v1.csv` | `account_ref`, context, balance, insurance status, the three parts, score with low/high range, class, rank |
+| `risk_summary_by_group_v1.csv` | district and district × crop: `p_g`, mean score, class counts, net EaR |
+| `risk_score_evaluation_v1.csv` | R5 against the baselines and comparison models on the same accounts |
+| `risk_score_config_v1.json` | definitions, band cut-offs and the training rate behind them, parameters, input SHA-256, limitations |
+
+**Current results** (996 accounts, all scored):
+- Mean score 26.4. Classes: Low 270, Medium 390, High 222, Critical 114.
+- The Critical accounts (11%) hold ₹3.6 crore of the ₹16.2 crore net exposure at risk.
+
+**Evaluation against the synthetic 2018–2019 labels** (`y = SMA 2 or NPA`):
+
+| Ranking | ROC AUC | PR AUC | Stressed balance in top 10% | in top 20% |
+|---|---|---|---|---|
+| **R5 risk score** | **0.757** | **0.619** | 22.0% | 39.4% |
+| **R5 priority rank (₹)** | 0.688 | 0.530 | **43.8%** | **66.7%** |
+| `p` alone (M6) | 0.741 | 0.597 | 21.9% | 36.2% |
+| balance × `p` (₹) | 0.649 | 0.476 | 43.1% | 65.7% |
+| Fixed-weight rule | 0.668 | 0.475 | 15.6% | 30.8% |
+| Shuffled-label control | 0.619 | 0.460 | 11.3% | 23.8% |
+| Trained logistic, calibrated (#90 model) | 0.523 | 0.343 | 8.5% | 20.7% |
+| Trained logistic, uncalibrated | 0.658 | 0.451 | 18.2% | 34.3% |
+| Trained gradient boosting | 0.860 | 0.728 | 31.8% | 50.9% |
+
+How to read this:
+- R5 beats `p` alone, the fixed-weight rule and the shuffled control.
+- The rupee priority rank puts 44% of the balance on stressed loans into the top 10% of accounts.
+- **Trained gradient boosting ranks the synthetic labels better (AUC 0.860).** Those labels are generated from the same features (signal share about 0.98), so a flexible model mostly recovers the generator's rule. It also gives no additive explanation. R5 was chosen for its transparent parts and its single set of agreed parameters, not for the highest AUC on synthetic data.
+- The calibrated logistic model collapses toward a constant: its sigmoid slope fitted within training is about 0.04 and changes sign across folds. It is reported, not used.
+- The shuffled control scores above 0.5 because the features nearly determine the synthetic labels, so even a random linear direction carries some signal.
+
+None of this is evidence of real-world predictive skill.
+
+**Run:**
+
+```bash
+export QWRF_PSEUDONYM_KEY='<secret of at least 16 bytes; never commit it>'
+python3 -m risk_layer.aggregate_risk_score
+python3 -m pytest risk_layer/tests/test_aggregate_risk_score.py -q
+```
+
+`account_ref` depends on the key; all other values are deterministic. The test re-runs the pipeline in a temporary folder and compares it with the committed results.
+
+**Limitations:**
+- Synthetic data and labels throughout.
+- `k` and the insurance frictions need PNB agreement.
+- M6 uses the realised `yield_anomaly_zscore`, so the shortfall part may double count some of the weather effect.
+- Insurance cover is applied to the whole balance, because the data has no insured amount.
+- `p` is the present-value stress probability. The scenario-adjusted `p_s` needs the C1–C4 engine (#76/#89).
+- Descriptive decision support only: not an RBI or PNB asset classification, and no banking action is automatic.
+
+### R5 comparison model: trained account-level stress model (`trained_risk_score.py`)
+
+`aggregate_risk_score.py` retrains this model on v7 and reports it as a comparison (see the table above). `run_risk_pipeline` remains available for the v5 workflow used by `verify_risk_layer.ps1`; its `risk_score` is **not** the R5 score.
 
 - **Score.** `risk_score` = 100 x calibrated P(SMA 2 or NPA) from a sigmoid-calibrated logistic regression. Insurance status, insurance gap and exposure are model features, and each account's per-feature contributions are reported in `contributions`. They are not separately weighted terms, so this differs from the roadmap section 3.1 weighted-sum design, which needs weights agreed with PNB.
 - **Priority classes** are relative bands from the training distribution of calibrated probabilities: Low up to the 50th percentile, Medium to the 75th, High to the 90th, Critical above. About 10% of training accounts are Critical by construction. The bands are ranks, not absolute risk levels.

@@ -1,0 +1,79 @@
+{
+  "score_definition": "risk_score = 100 x net_ear_point / balance = stress_points + shortfall_points - insurance_discount_points; stress_points = 100 p; shortfall_points = 100 (min(1, p + k shortfall) - p); insurance_discount_points = 100 min(1, p + k shortfall) (1 - insurance_residual_factor)",
+  "interpretation": "Scenario-adjusted share of balance at risk after insurance (percent). Not a calibrated probability, not an expected loss.",
+  "parameters_source": "risk_ear/ear_config_v1.json (synthetic_assumption)",
+  "k_shortfall": 0.3,
+  "insurance_frictions": {
+    "exclusion_rate": 0.15,
+    "deductible_share": 0.1,
+    "basis_risk_factor": 0.2,
+    "payout_delay_penalty": 0.1
+  },
+  "priority_class_definition": "Absolute bands in score points anchored to the training-split stress rate b (share of SMA 2 or NPA, 2015-2017): Low < 0.5b, Medium < b, High < 1.5b, Critical >= 1.5b. Training labels only; no test data.",
+  "priority_bands": {
+    "training_stress_rate": 0.320072,
+    "multipliers": {
+      "Low_below": 0.5,
+      "Medium_below": 1.0,
+      "High_below": 1.5
+    },
+    "cutoffs_points": {
+      "Low_below": 16.0036,
+      "Medium_below": 32.0072,
+      "High_below": 48.0108
+    }
+  },
+  "priority_rank_definition": "Order by net_ear_point in rupees, descending (1 = act first).",
+  "unscored_class": "Unscored_missing_forecast",
+  "dataset": "v7 (synthetic)",
+  "input_files": {
+    "train": {
+      "name": "synthetic_training_v7_train.csv",
+      "sha256": "68dd7310cf5037938a3bf9aff275125d411b8e7edd5964d27d252144b9b71acb"
+    },
+    "test": {
+      "name": "synthetic_training_v7_test.csv",
+      "sha256": "0d19cbeda2ee8e2b6ffa8684cf64f2ab68e0a819fdb287c35074a2315246a0fe"
+    }
+  },
+  "comparison_model_features": [
+    "zone",
+    "facility type",
+    "scheme code",
+    "agri sector",
+    "loan_age_days",
+    "district_code",
+    "climate_zone",
+    "wx_kharif__rain_sum_z",
+    "wx_kharif__longest_dry_z",
+    "wx_kharif__max_5day_rain_z",
+    "wx_kharif__tmax_mean_z",
+    "wx_kharif__tmin_mean_z",
+    "wx_kharif__hot_days_z",
+    "wx_ne__tmax_mean_z",
+    "wx_ne__hot_days_z",
+    "wx_annual_crop__rain_sum_z",
+    "wx_annual_crop__rainy_days_z",
+    "wx_annual_crop__tmax_mean_z",
+    "wx_annual_crop__tmin_mean_z",
+    "crop",
+    "yield_anomaly_zscore",
+    "insurance_status",
+    "insurance_gap",
+    "insurance_expired",
+    "sanction_amount",
+    "interest_rate"
+  ],
+  "comparison_model_excluded_columns": [
+    "balance outstanding"
+  ],
+  "provenance": "synthetic_assumption",
+  "limitations": [
+    "Synthetic portfolio and synthetic labels: results show the pipeline works, not real-world predictive skill.",
+    "k_shortfall and insurance frictions are synthetic assumptions needing PNB agreement.",
+    "M6 uses the realised yield_anomaly_zscore, so the shortfall uplift may double count part of the weather effect.",
+    "Insurance cover is applied to the whole balance; the insured amount is not in the data.",
+    "Scenario engine C1-C4 (#76) is not used yet: p is the present-value stress probability, not p_s.",
+    "Descriptive decision support only; not an RBI or PNB asset classification. No banking action is automatic."
+  ]
+}
