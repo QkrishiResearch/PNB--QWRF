@@ -24,9 +24,16 @@ Baseline spread (Issue #94):
   as the target, so no additional years enter any baseline:
       pooled_var = sum_d sum_y (v_dy - mean_d)^2 / sum_d (n_d - 1)
   Yield pools relative deviations ((v - mean_d) / mean_d), because yield levels
-  differ between districts; pooled_std = pooled_cv x |own mean|. Weather pools
-  absolute deviations. If the pool has fewer than MIN_POOLED_DF degrees of freedom
-  the row is marked `insufficient_pooled_history` (NaN), never guessed.
+  differ several-fold between districts (pooled_std = pooled_cv x |own mean|).
+  Weather pools absolute deviations. Relative pooling was tested for rainfall and
+  rejected: dry districts' rainfall varies proportionally more, so a shared CV
+  inflated their z-scores (2018-2019 mean z^2: dry 2.32 vs wet 0.51) where absolute
+  pooling kept both near 1 (1.40 vs 0.93). Day counts such as hot days can average
+  ~0, where a CV is unstable.
+  If the crop pool has fewer than MIN_POOLED_DF degrees of freedom, yield falls back
+  to a pool of all crops over the same reference years ("pooled_floor_all_crops");
+  only if that is also too thin is the row marked `insufficient_pooled_history`
+  (NaN), never guessed.
   `own_baseline_std`, `pooled_baseline_std`, `pooled_df` and `baseline_std_source`
   are written for every row.
 
@@ -104,22 +111,28 @@ def compute_group_anomalies(
     pool_cols: list[str] | None = None,
     relative_pool: bool = False,
     min_pooled_df: int = MIN_POOLED_DF,
+    fallback_pool_cols: list[str] | None = None,
 ) -> pd.DataFrame:
     """Compute baseline mean, floored baseline std, and z-scores without test leakage.
 
     `pool_cols` names the columns that define a pool (e.g. ["crop"]); [] pools all
     rows of `df`. None disables the floor (own std only; kept for comparison tests).
+    `fallback_pool_cols` is a coarser pool (e.g. [] = all crops) used when the
+    `pool_cols` pool has fewer than `min_pooled_df` degrees of freedom.
     """
     district_col = group_cols[0]
     pool_cache: dict[tuple, tuple[float, int]] = {}
 
-    def _pool(key_dict: dict, ref_years: list[int]) -> tuple[float, int]:
-        pkey = tuple(key_dict[c] for c in pool_cols) + (tuple(ref_years),)
+    def _pool(key_dict: dict, ref_years: list[int], cols: list[str]) -> tuple[float, int]:
+        pkey = (tuple(cols),) + tuple(key_dict[c] for c in cols) + (tuple(ref_years),)
         if pkey not in pool_cache:
             sub = df
-            for c in pool_cols:
+            for c in cols:
                 sub = sub[sub[c] == key_dict[c]]
-            pool_cache[pkey] = pooled_spread(sub, district_col, value_col, ref_years, eligible_col, relative_pool)
+            # Deviations are always taken per series (district, plus crop for yield),
+            # never across different crops' means, even in the all-crops pool.
+            unit = sub[group_cols].astype(str).agg("|".join, axis=1)
+            pool_cache[pkey] = pooled_spread(sub.assign(_unit=unit), "_unit", value_col, ref_years, eligible_col, relative_pool)
         return pool_cache[pkey]
 
     rows: list[dict] = []
@@ -148,13 +161,17 @@ def compute_group_anomalies(
             std_val = own_std
             pool_too_thin = False
             if pool_cols is not None and n_ref >= min_obs:
-                spread, pooled_df = _pool(key_dict, ref_years)
+                spread, pooled_df = _pool(key_dict, ref_years, pool_cols)
+                floor_label = "pooled_floor"
+                if (pooled_df < min_pooled_df or not np.isfinite(spread)) and fallback_pool_cols is not None:
+                    spread, pooled_df = _pool(key_dict, ref_years, fallback_pool_cols)
+                    floor_label = "pooled_floor_all_crops"
                 if pooled_df < min_pooled_df or not np.isfinite(spread):
                     pool_too_thin = True
                 else:
                     pooled_std = spread * abs(mean_val) if relative_pool else spread
                     if not np.isfinite(own_std) or pooled_std > own_std:
-                        std_val, source = pooled_std, "pooled_floor"
+                        std_val, source = pooled_std, floor_label
 
             if not is_elig:
                 status = "ineligible_observation"
@@ -187,7 +204,8 @@ def compute_group_anomalies(
                 "own_baseline_std": own_std,
                 "pooled_baseline_std": pooled_std,
                 "pooled_df": int(pooled_df),
-                "baseline_std_source": source if np.isfinite(std_val) and status not in ("insufficient_history", "insufficient_pooled_history") else "none",
+                # Which spread the z-score used; "none" whenever no z-score was computed.
+                "baseline_std_source": source if status == "calculated" else "none",
                 "anomaly_z": z_val,
                 "anomaly_status": status,
             })
@@ -207,7 +225,7 @@ def compute_v7_anomalies(cl: pd.DataFrame, weather_cols: list[str]) -> tuple[pd.
     wx_frames: list[pd.DataFrame] = []
     for col in weather_cols:
         window, indicator = col.split("__", 1)
-        # Pool: all districts for this feature (absolute deviations).
+        # Pool: all districts for this feature, absolute deviations (see module docstring).
         part = compute_group_anomalies(wx_dedup, ["district_code", "district_name"], col, pool_cols=[])
         part["weather_feature"] = col
         part["window"] = window
@@ -232,6 +250,7 @@ def compute_v7_anomalies(cl: pd.DataFrame, weather_cols: list[str]) -> tuple[pd.
         eligible_col="eligible_for_baseline",
         pool_cols=["crop"],
         relative_pool=True,
+        fallback_pool_cols=[],
     ).rename(columns={"anomaly_z": "yield_anomaly_zscore"})
     return wx_out, yd_out
 

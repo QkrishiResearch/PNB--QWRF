@@ -69,14 +69,40 @@ def test_own_std_kept_when_larger_than_pool():
     assert row["baseline_std"] == pytest.approx(row["own_baseline_std"])
 
 
-def test_thin_pool_is_marked_not_guessed():
+def test_thin_pool_without_fallback_is_marked_not_guessed():
     vals = {1: {2015: 10.0, 2016: 11.0, 2017: 11.0}, 2: {2016: 5.0, 2017: 6.0}}  # pooled df = 2
     out = compute_group_anomalies(_frame(vals), ["district_code", "district_name", "crop"], "v",
                                   pool_cols=["crop"], relative_pool=True)
     row = out[(out["district_code"] == 1) & (out["year"] == 2015)].iloc[0]
     assert row["pooled_df"] < MIN_POOLED_DF
     assert row["anomaly_status"] == "insufficient_pooled_history"
+    assert row["baseline_std_source"] == "none"
     assert np.isnan(row["anomaly_z"])
+
+
+def test_thin_crop_pool_falls_back_to_all_crops():
+    # Rare crop: 1 district, own spread almost zero, crop pool df = 1.
+    rare = _frame({1: {2015: 500.0, 2016: 600.0, 2017: 600.7}}, crop="linseed")
+    # Common crop in 4 districts gives the all-crops pool enough degrees of freedom.
+    common = _frame({d: {2016: 1000.0 + 50 * d, 2017: 1200.0 + 50 * d} for d in range(2, 6)}, crop="rice")
+    df = pd.concat([rare, common], ignore_index=True)
+    out = compute_group_anomalies(df, ["district_code", "district_name", "crop"], "v",
+                                  pool_cols=["crop"], relative_pool=True, fallback_pool_cols=[])
+    row = out[(out["crop"] == "linseed") & (out["year"] == 2015)].iloc[0]
+    assert row["anomaly_status"] == "calculated"
+    assert row["baseline_std_source"] == "pooled_floor_all_crops"
+    assert row["pooled_df"] >= MIN_POOLED_DF
+    assert abs(row["anomaly_z"]) < 10  # own std (0.49) alone would give about -203
+
+
+def test_source_is_none_whenever_no_z_is_computed():
+    df = _frame({d: {2015: 10.0 + d, 2016: 12.0 + d, 2017: 11.0 + 2 * d} for d in range(1, 6)})
+    df["elig"] = True
+    df.loc[(df["district_code"] == 1) & (df["year"] == 2015), "elig"] = False
+    out = compute_group_anomalies(df, ["district_code", "district_name", "crop"], "v", eligible_col="elig",
+                                  pool_cols=["crop"])
+    assert (out.loc[out["anomaly_status"] != "calculated", "baseline_std_source"] == "none").all()
+    assert (out.loc[out["anomaly_status"] == "calculated", "baseline_std_source"] != "none").all()
 
 
 def test_pool_uses_only_the_targets_reference_years():
@@ -115,10 +141,18 @@ def test_committed_floor_invariant_and_scale(committed):
         assert (calc.loc[has_pool, "baseline_std"] >= calc.loc[has_pool, "pooled_baseline_std"] - 1e-12).all()
         assert calc[zcol].notna().all()
         # Training-year and test-year z-scores on a comparable scale.
-        sd_train = calc.loc[calc["year"] <= 2017, zcol].std()
-        sd_test = calc.loc[calc["year"] >= 2018, zcol].std()
-        assert sd_train < 3 * sd_test
+    # Training-year and test-year z-scores on a comparable scale. Before #94 the ratios
+    # were 36x (yield) and 4.3x (weather), max |z| 1,927 and 90.
+    def ratio(calc, zcol):
+        return calc.loc[calc["year"] <= 2017, zcol].std() / calc.loc[calc["year"] >= 2018, zcol].std()
+
     ycalc = yd[yd["anomaly_status"] == "calculated"]
+    wcalc = wx[wx["anomaly_status"] == "calculated"]
+    assert ratio(ycalc, "yield_anomaly_zscore") < 1.5
+    assert ratio(wcalc, "anomaly_z") < 2.5
     assert ycalc["yield_anomaly_zscore"].abs().max() < 15
-    assert set(yd["baseline_std_source"]) <= {"own", "pooled_floor", "none"}
+    assert wcalc["anomaly_z"].abs().max() < 40
+    for frame in (yd, wx):
+        assert set(frame["baseline_std_source"]) <= {"own", "pooled_floor", "pooled_floor_all_crops", "none"}
+        assert (frame.loc[frame["anomaly_status"] != "calculated", "baseline_std_source"] == "none").all()
     assert (yd.loc[yd["anomaly_status"] != "calculated", "yield_anomaly_zscore"].isna()).all()

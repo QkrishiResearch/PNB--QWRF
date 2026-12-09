@@ -9,7 +9,7 @@ In `v5` and `v6`, weather and yield anomaly z-scores used `5`-year **LOYO** (`we
 `v7` keeps `100%` of `2015–2017` training rows populated (avoiding pure forward-chaining's `2015–2016` `NaN` dropout) while strictly enforcing **zero test-year leakage**:
 - **Train (`2015, 2016, 2017`):** `LOYO` strictly within `{2015, 2016, 2017}` (`2015 ← {2016, 2017}`, `2016 ← {2015, 2017}`, `2017 ← {2015, 2016}`).
 - **Test (`2018, 2019`):** Strictly prior-year expanding normals (`2018 ← {2015, 2016, 2017}`, `2019 ← {2015, 2016, 2017, 2018}`).
-- **Zero Silent Imputation:** Rows without a usable spread remain `NaN`. `12` yield rows for rare crops (linseed, safflower, wheat, rapeseed and mustard) are marked `insufficient_pooled_history` (see §1a). Before #94, rows with exactly zero own SD were left `NaN` (`zero_baseline_std`). Under the pooled-spread floor they are now calculated with the pooled spread.
+- **Zero Silent Imputation:** Rows without a usable spread remain `NaN`; see §1a for the fallback order. Before #94, rows with exactly zero own SD were left `NaN` (`zero_baseline_std`). They are now calculated with the pooled spread.
 
 ## 1a. Baseline spread floor (Issue #94)
 
@@ -23,15 +23,17 @@ pooled_var   = sum_d sum_y (v_dy - mean_d)^2 / sum_d (n_d - 1)      # same refer
 ```
 
 - **Pool:** all districts growing the same crop for yield, and all districts for the same feature for weather. The pool uses exactly the target's reference years, so no extra year enters any baseline. The `verify_v7.py` mutation test checks this.
-- **Yield** pools relative deviations, because yield levels differ between districts: `pooled_std = pooled CV × |own mean|`. **Weather** pools absolute deviations.
-- **A thin pool is never guessed.** If the pool has fewer than `3` degrees of freedom (`MIN_POOLED_DF`), the row is `insufficient_pooled_history` (`NaN`).
-- **Audit columns:** `own_baseline_std`, `pooled_baseline_std`, `pooled_df` and `baseline_std_source` (`own`, `pooled_floor` or `none`) are written for every row.
+- **Yield** pools relative deviations, because yield levels differ several-fold between districts: `pooled_std = pooled CV × |own mean|`.
+- **Weather** pools absolute deviations. I tested relative pooling for rainfall and rejected it. Dry districts' rainfall varies proportionally more, so a shared CV inflated their z-scores: in 2018–2019, mean z² was `2.32` for dry Anantapuramu and Kurnool against `0.51` for wet East Godavari and Visakhapatnam. Absolute pooling kept both near 1 (`1.40` and `0.93`).
+- **Fallback for thin pools.** If a crop's pool has fewer than `3` degrees of freedom (`MIN_POOLED_DF`), yield falls back to a pool of all crops over the same reference years (`pooled_floor_all_crops`). Deviations are still taken per district-crop series. A row is `insufficient_pooled_history` (`NaN`) only if that pool is also too thin; none are today. 8 rare-crop rows use the fallback (linseed, safflower, wheat, rapeseed and mustard). These crops are not in the modelling dataset.
+- **Audit columns:** `own_baseline_std`, `pooled_baseline_std`, `pooled_df` and `baseline_std_source` (`own`, `pooled_floor`, `pooled_floor_all_crops`, or `none` whenever no z-score was computed) are written for every row.
 
 | Calculated z-scores | Before | After |
 |---|---|---|
-| Yield: largest \|z\| | 1,927 | 8.8 |
-| Yield: rows with \|z\| > 5 / > 10 | 93 / 55 | 6 / 0 |
-| Yield: SD by year 2015–2019 | 154, 28, 13, 2.8, 1.9 | 1.46, 1.02, 1.28, 1.23, 0.96 |
+| Yield: calculated rows | 817 | 821 |
+| Yield: largest \|z\| | 1,927 | 9.2 |
+| Yield: rows with \|z\| > 5 / > 10 | 93 / 55 | 7 / 0 |
+| Yield: SD by year 2015–2019 | 154, 28, 13, 2.8, 1.9 | 1.45, 1.25, 1.28, 1.23, 0.96 |
 | Weather: largest \|z\| | 90 | 33 |
 | Weather: rows with \|z\| > 5 / > 10 | 66 / 26 | 9 / 2 |
 | Weather: SD by year 2015–2019 | 10.5, 10.1, 4.5, 1.6, 2.3 | 1.5, 3.8, 1.2, 0.8, 1.3 |
