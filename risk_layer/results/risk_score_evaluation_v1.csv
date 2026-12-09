@@ -1,0 +1,11 @@
+ranking,kind,n,roc_auc,pr_auc,stressed_balance_in_top_10pct,stressed_balance_in_top_20pct
+R5_risk_score,R5 aggregated score (rate),996,0.8747,0.7468,0.3027,0.4756
+R5_priority_rank_net_ear_inr,R5 priority (rupees),996,0.8059,0.6735,0.469,0.7084
+R5_stress_view_score,R5 stress view (downside bound),996,0.8412,0.7148,0.3057,0.4528
+p_stress_m6_only,baseline,996,0.8502,0.7195,0.2657,0.4733
+credit_ear_balance_x_p,baseline (rupees),996,0.7753,0.6317,0.4884,0.7045
+trained_logistic_calibrated,trained comparison,996,0.842,0.7096,0.313,0.5153
+trained_logistic_uncalibrated,trained comparison,996,0.8378,0.7276,0.2948,0.5288
+trained_gradient_boosted,trained comparison,996,0.8823,0.781,0.3105,0.5467
+fixed_weight_rule,baseline,996,0.6904,0.5056,0.1742,0.3327
+shuffled_label_control,control,996,0.5943,0.4781,0.1727,0.3085

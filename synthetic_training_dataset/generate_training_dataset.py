@@ -136,14 +136,25 @@ def load_crop_table(path: Path, years: list[int]) -> pd.DataFrame:
 
 # ---------------------------------------------------------------------- assignment
 def assign_snapshots(
-    frame: pd.DataFrame, snapshots: list[dict], rng: np.random.Generator
+    frame: pd.DataFrame,
+    snapshots: list[dict],
+    rng: np.random.Generator,
+    exact_totals: bool = False,
 ) -> pd.Series:
     """Assign each customer (all of their accounts) to one snapshot year.
 
     Stratified by district so every district has the same year shares.
+
+    When ``exact_totals`` is True (config key ``exact_snapshot_totals``), a
+    deterministic global pass then moves whole customers between years until
+    the configured totals are met exactly. That pass works across districts, so
+    per-district shares can drift by a few customers. It is off by default so
+    configs v2-v4, including the approved v3, keep their original assignment.
     """
     shares = {s["year"]: float(s["accounts"]) for s in snapshots}
+    target_total = {int(s["year"]): int(s["accounts"]) for s in snapshots}
     year_of: dict[str, int] = {}
+
     for _, part in frame.groupby("_district", sort=True):
         target = apportion(len(part), {str(y): w for y, w in shares.items()})
         remaining = {int(y): n for y, n in target.items()}
@@ -154,8 +165,93 @@ def assign_snapshots(
             year = max(remaining, key=lambda y: (remaining[y], -y))
             year_of[cust] = year
             remaining[year] -= size
-    return frame["customer ID"].map(year_of).astype(int)
 
+    if not exact_totals:
+        return frame["customer ID"].map(year_of).astype(int)
+
+    # Global reconciliation to exact configured totals (deterministic).
+    cust_size = frame.groupby("customer ID").size().to_dict()
+    cust_district = frame.groupby("customer ID")["_district"].first().to_dict()
+    def counts():
+        c = {y: 0 for y in target_total}
+        for cust, y in year_of.items():
+            c[y] += cust_size[cust]
+        return c
+
+    cur = counts()
+    deficits = {y: target_total[y] - cur.get(y, 0) for y in target_total}
+    # Move whole customers from surplus years to deficit years.
+    customers = sorted(year_of.keys(), key=lambda c: (cust_size[c], cust_district[c], str(c)))
+    guard = 0
+    seen_states: set[tuple] = set()
+    while any(v != 0 for v in deficits.values()) and guard < 100000:
+        guard += 1
+        # Stop as soon as the year counts return to an earlier state: moves are
+        # cycling, and the final check below raises a clear error instead of spinning.
+        state = tuple(sorted(deficits.items()))
+        if state in seen_states:
+            break
+        seen_states.add(state)
+        moved = False
+        surplus_years = [y for y, v in deficits.items() if v < 0]
+        deficit_years = [y for y, v in deficits.items() if v > 0]
+        if not surplus_years or not deficit_years:
+            break
+        for c in customers:
+            src = year_of[c]
+            if deficits[src] >= 0:
+                continue
+            size = cust_size[c]
+            # prefer exact fit, else smallest deficit that fits
+            dst_candidates = sorted(deficit_years, key=lambda y: (abs(deficits[y]-size), -deficits[y], y))
+            chosen = None
+            for dst in dst_candidates:
+                if deficits[dst] <= 0:
+                    continue
+                # allow move only if it strictly reduces total absolute error
+                # (ties could flip signs back and forth without progress)
+                before = abs(deficits[src]) + abs(deficits[dst])
+                after = abs(deficits[src] + size) + abs(deficits[dst] - size)
+                if after < before:
+                    chosen = dst
+                    break
+            if chosen is None:
+                continue
+            year_of[c] = chosen
+            deficits[src] += size
+            deficits[chosen] -= size
+            moved = True
+            if not any(v != 0 for v in deficits.values()):
+                break
+        if not moved:
+            # allow one non-improving move to escape local minima
+            moved2 = False
+            for c in customers:
+                src = year_of[c]
+                if deficits[src] >= 0:
+                    continue
+                size = cust_size[c]
+                for dst in deficit_years:
+                    if deficits[dst] <= 0 or dst == src:
+                        continue
+                    year_of[c] = dst
+                    deficits[src] += size
+                    deficits[dst] -= size
+                    moved2 = True
+                    break
+                if moved2:
+                    break
+            if not moved2:
+                break
+
+    final = counts()
+    for y, target_n in target_total.items():
+        if final.get(y, 0) != target_n:
+            raise ValueError(
+                f"Snapshot assignment could not satisfy configured total for year {y}: got {final.get(y,0)} expected {target_n}"
+            )
+
+    return frame["customer ID"].map(year_of).astype(int)
 
 # --------------------------------------------------------------------- insurance
 def _status_draw(rng: np.random.Generator, percent: dict[str, float]) -> str:
@@ -332,7 +428,9 @@ def build_dataset(
     rng = np.random.default_rng(seed + 1)
 
     snapshots = cfg["snapshots"]
-    frame["snapshot_year"] = assign_snapshots(frame, snapshots, rng)
+    frame["snapshot_year"] = assign_snapshots(
+        frame, snapshots, rng, exact_totals=bool(cfg.get("exact_snapshot_totals", False))
+    )
     split_of = {s["year"]: s["split"] for s in snapshots}
     frame["split"] = frame["snapshot_year"].map(split_of)
     frame["reporting_date"] = frame["snapshot_year"].astype(str) + "-" + cfg["reporting_month_day"]

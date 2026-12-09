@@ -92,6 +92,24 @@ class TestIssue72Deliverables(unittest.TestCase):
             pd.testing.assert_frame_equal(preds[link_cols], test_df[link_cols], check_dtype=False)
             self.assertFalse({"customer ID", "customer name", "borrowers address", "account number"} & set(preds.columns))
 
+    def test_link_columns_checked_against_selected_matrix(self):
+        """prediction_link_columns verifies the FE version and matrix type actually used."""
+        import sys
+        sys.path.insert(0, str(TRAIN1_DIR))
+        from train_benchmark import PREDICTION_LINK_COLUMNS, prediction_link_columns
+
+        test_df = pd.read_csv(V7_RESULTS / "synthetic_training_v7_test.csv")
+        y_true = test_df["asset class"].astype(str).tolist()
+        committed = pd.read_csv(RESULTS_DIR / "best_model_test_predictions_5class.csv")[PREDICTION_LINK_COLUMNS]
+        for fe in ("feature_engineering_v1", "feature_engineering_v2"):
+            for is_tree in (True, False):
+                link = prediction_link_columns(len(test_df), fe, is_tree, y_true=y_true)
+                pd.testing.assert_frame_equal(link, committed, check_dtype=False)
+        with self.assertRaises(ValueError):
+            prediction_link_columns(len(test_df), "feature_engineering_v2", False, y_true=y_true[1:] + y_true[:1])
+        with self.assertRaises(ValueError):
+            prediction_link_columns(len(test_df) - 1, "feature_engineering_v1", True)
+
     def test_models_beat_majority_and_shuffled_baselines(self):
         b5 = pd.read_csv(RESULTS_DIR / "benchmark_5class_v1_vs_v2.csv")
         v2_5 = b5[b5["fe_version"] == "feature_engineering_v2"].set_index("model")

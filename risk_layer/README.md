@@ -110,6 +110,17 @@ All CSVs are written to the directory supplied through the required `output_dir`
 - `account_ref` is the keyed HMAC-SHA256 first‑16‑hex pseudonym (not the original account number)
 - No PII columns (no customer name, ID, or address)
 
+### 5. `exposure_by_account_v1.csv`
+
+- One row per valid, unique account included in the R1 exposure aggregation
+- Columns: `account_ref`, `district`, `agri sector`, `branch ID`, `exposure_balance_outstanding`
+- `account_ref` is the keyed HMAC-SHA256 first-16-hex pseudonym, not the original account number
+- `exposure_balance_outstanding` is the account-level outstanding exposure in integer rupees
+- Original account numbers, customer IDs, names, addresses, and pincodes are not included in this file
+- Accounts excluded by R1 validation, including missing or duplicate account numbers, do not appear
+- The sum of account-level exposure should reconcile with the valid aggregated exposure total
+- This output supports downstream account-level risk modelling (R5); it is not a credit-risk score or lending decision
+
 ## How to Run
 
 ### Install dependencies
@@ -218,3 +229,123 @@ Run the command above to validate the current implementation. The tests use synt
 ---
 
 > **Disclaimer**: This module processes a synthetic dataset generated for development purposes. It does not represent validated financial analysis of actual Punjab National Bank (PNB) customer data. All figures, exclusion counts, and reconciliation results apply solely to the synthetic portfolio.
+
+### R5: aggregated account risk score and priority class (`aggregate_risk_score.py`)
+
+R5 turns R3 exposure at risk (`risk_ear/`, Issue #74) into one score per account, with its parts shown beside the total. It introduces **no new weights**: the shortfall uplift `k = 0.30` and the insurance frictions come from `risk_ear/ear_config_v1.json`, where they are documented as synthetic assumptions.
+
+```
+risk_score = 100 x net exposure at risk / balance            (0 to 100)
+           = stress_points + shortfall_points - insurance_discount_points
+  stress_points             = 100 x p                          p = P(SMA 2) + P(NPA), M6 (#72)
+  shortfall_points          = 100 x (min(1, p + k x shortfall) - p)        M3 forecast (#51)
+  insurance_discount_points = 100 x min(1, p + k x shortfall) x (1 - residual)   R2 status (#73)
+```
+
+- **Meaning.** The score is the share of the balance at risk after insurance, in percent. It is a forecast-adjusted risk index (M3 point forecast and range; the C1–C4 scenarios are not used yet), **not** a calibrated probability and **not** an expected loss. `risk_score_low` and `risk_score_high` carry the M3 scenario range.
+- **Priority class.** The bands are absolute, anchored to the training-split stress rate `b`, which is the share of SMA 2 or NPA in 2015–2017 (v7: `b = 0.320`). Low < 0.5b (16.0 points), Medium < b (32.0), High < 1.5b (48.0), Critical ≥ 1.5b. Only training labels are used, and there is no fixed share of Critical accounts. An account without a forecast is `Unscored_missing_forecast`, never scored as zero.
+- **Insurance lowers the class on purpose.** `b` is a before-insurance stress rate, while the score is after the insurance discount. So an actively insured loan with `p = 2b` scores about `0.9b × 100` and is Medium, not Critical.
+- **Priority rank.** Accounts are ordered by net exposure at risk in **rupees**, and 1 is first to act on. A large loan at moderate risk can outrank a small loan at high risk.
+- **Stress view.** `risk_score_high` is the same score with the shortfall measured against the bottom of the M3 production forecast range instead of the point forecast. `stress_view_class` puts it on the same bands. It answers: *if production comes in at the low end of the forecast, which accounts move up?* It can only add risk, so an account's stress-view class is never below its normal class. It reflects how wide the forecast range is, not a named weather event: the C1–C4 scenarios are not used yet.
+- **Per-group `p_g`** for Problem A (#77) is in `risk_summary_by_group_v1.csv`, by district and by district × crop. Each row also has the mean score, the count of accounts in each class, and net exposure at risk.
+
+**Outputs** (`risk_layer/results/`, v7 test accounts 2018–2019):
+
+| File | Content |
+|---|---|
+| `risk_scores_by_account_v1.csv` | `account_ref`, context, balance, insurance status, the three parts, score with low/high range, class, rank, stress-view points added and stress-view class |
+| `risk_summary_by_group_v1.csv` | district and district × crop: `p_g`, mean score, class counts, net EaR, plus stress-view mean score, net EaR and Critical count |
+| `risk_score_evaluation_v1.csv` | R5 against the baselines and comparison models on the same accounts |
+| `risk_score_config_v1.json` | definitions, band cut-offs and the training rate behind them, parameters, input SHA-256, limitations |
+
+**Current results** (996 accounts, all scored; M6 retrained after the #94 yield-anomaly fix):
+- Mean score 22.4. Classes: Low 531, Medium 213, High 136, Critical 116.
+- The Critical accounts (12%) hold ₹6.4 crore of the ₹14.7 crore net exposure at risk.
+- **The classes separate risk.** Actual 2018–2019 stress rate (SMA 2 or NPA) by class: Low 7.7%, Medium 46.5%, High 65.4%, Critical 78.4%. The overall rate is 32%.
+
+**Stress view** (production at the bottom of the forecast range):
+
+| | Normal | Stress view |
+|---|---|---|
+| Low / Medium / High / Critical | 531 / 213 / 136 / 116 | 364 / 302 / 151 / 179 |
+| Mean score | 22.4 | 29.4 |
+| Net exposure at risk | ₹14.7 crore | ₹18.9 crore |
+
+- 284 accounts (29%) move up at least one class; none move down. The average addition is 7.0 points.
+- The biggest moves are in dryland districts and crops: Anantapuramu (+19.2 points on average), YSR (+10.8) and Kurnool (+8.9); pearl millet (+19.2), sesamum (+14.6), groundnut (+14.3) and pigeonpea (+13.6). Their forecast ranges have the deepest downside.
+
+**Evaluation against the synthetic 2018–2019 labels** (`y = SMA 2 or NPA`):
+
+| Ranking | ROC AUC | PR AUC | Stressed balance in top 10% | in top 20% |
+|---|---|---|---|---|
+| **R5 risk score** | **0.875** | **0.747** | 30.3% | 47.6% |
+| **R5 priority rank (₹)** | 0.806 | 0.674 | 46.9% | 70.8% |
+| R5 stress view | 0.841 | 0.715 | 30.6% | 45.3% |
+| `p` alone (M6) | 0.850 | 0.720 | 26.6% | 47.3% |
+| balance × `p` (₹) | 0.775 | 0.632 | **48.8%** | 70.5% |
+| Fixed-weight rule | 0.690 | 0.506 | 17.4% | 33.3% |
+| Shuffled-label control | 0.594 | 0.478 | 17.3% | 30.9% |
+| Trained logistic, calibrated (#90 model) | 0.842 | 0.710 | 31.3% | 51.5% |
+| Trained logistic, uncalibrated | 0.838 | 0.728 | 29.5% | 52.9% |
+| Trained gradient boosting | **0.882** | **0.781** | 31.1% | 54.7% |
+
+How to read this:
+- **R5 beats `p` alone (0.875 against 0.850), the fixed-weight rule and the shuffled control.** The gain over `p` comes from the insurance discount.
+- **On rupees, R5's priority rank is close to balance × `p` but not better.** It puts 46.9% of the balance on stressed loans into the top 10% of accounts, against 48.8%. The insurance discount moves insured loans down, yet some insured loans are still stressed in the synthetic labels.
+- **The stress view ranks the labels a little worse** than the normal score (0.841 against 0.875). It is a what-if view for planning, not a better predictor.
+- **Trained gradient boosting is slightly ahead (AUC 0.882).** The labels are generated from the same features (signal share about 0.97), so a flexible model mostly recovers the generator's rule, and it gives no additive explanation. R5 was chosen for its transparent parts and its single set of agreed parameters, not for the highest AUC on synthetic data.
+- **The calibrated logistic model now works (0.842).** Before the #94 fix, its sigmoid calibration collapsed (AUC 0.523), because the extreme training-year yield z-scores dominated the fit.
+- **The shuffled control is slightly above 0.5 (0.594),** because the features nearly determine the synthetic labels.
+- **Everything is higher than before #94** (R5 was 0.757). Clean yield z-scores make the generator's rule easier to recover; this is not a gain in real-world skill.
+
+None of this is evidence of real-world predictive skill.
+
+**Run:**
+
+```bash
+export QWRF_PSEUDONYM_KEY='<secret of at least 16 bytes; never commit it>'
+python3 -m risk_layer.aggregate_risk_score
+python3 -m pytest risk_layer/tests/test_aggregate_risk_score.py -q
+```
+
+`account_ref` depends on the key; all other values are deterministic. The test re-runs the pipeline in a temporary folder and compares it with the committed results.
+
+**Limitations:**
+- Synthetic data and labels throughout.
+- `k` and the insurance frictions need PNB agreement.
+- M6 uses the realised `yield_anomaly_zscore`, so the shortfall part may double count some of the weather effect.
+- Insurance cover is applied to the whole balance, because the data has no insured amount.
+- `p` is the present-value stress probability. The scenario-adjusted `p_s` needs the C1–C4 engine (#76/#89).
+- Descriptive decision support only: not an RBI or PNB asset classification, and no banking action is automatic.
+
+### R5 comparison model: trained account-level stress model (`trained_risk_score.py`)
+
+`aggregate_risk_score.py` retrains this model on v7 and reports it as a comparison (see the table above). `run_risk_pipeline` remains available for the v5 workflow used by `verify_risk_layer.ps1`.
+
+To avoid confusion with R5, its outputs are named `comparison_model_*` and are written to `risk_layer/outputs/` (git-ignored):
+- `comparison_model_scores_by_account_v1.csv`
+- `comparison_model_summary_by_group_v1.csv`
+- `comparison_model_config_v1.json`
+- `comparison_model_metrics_v1.json`
+- `comparison_model_baseline_comparison_v1.{csv,json}`
+
+Its score column is `model_stress_score`, which is **not** the R5 `risk_score`.
+
+- **Score.** `model_stress_score` = 100 x calibrated P(SMA 2 or NPA) from a sigmoid-calibrated logistic regression. Insurance status, insurance gap and exposure are model features, and each account's per-feature contributions are reported in `contributions`. They are not separately weighted terms.
+- **Priority classes** are relative bands from the training distribution of calibrated probabilities: Low up to the 50th percentile, Medium to the 75th, High to the 90th, Critical above. About 10% of training accounts are Critical by construction. The bands are ranks, not absolute risk levels.
+- **Insurance features follow R2 exactly** (`r2_insurance_status`), including `expiring_within_30_days`. Records R2 would reject are `invalid_insurance_record`, and their `insurance_gap` is left missing (with an imputer indicator), never counted as uninsured.
+- **Labels are never imputed.** A missing `asset class` or `y_stress` raises an error.
+- **Upstream probabilities are not features.** `p` (Issue #72) and `scenario_adjusted_stress` are excluded to avoid stacking leakage. `p` is evaluated only as a comparison baseline. Issue #72 selected its model on the test set, so any upstream `p` inherits that limitation; this pipeline does not tune on test data.
+- **No invented values.**
+  - The fixed-weight rule raises an error if a test row lacks interest rate or balance.
+  - The `p`-only baseline is evaluated only when every test row has `p`; otherwise it is skipped and the reason recorded.
+  - Group exposure with no exposure column is missing, not 0.
+- **Metrics cover the shipped model.** `comparison_model_metrics_v1.json` includes `logistic_calibrated_shipped`, the model that produces the scores, alongside the uncalibrated logistic, gradient-boosted, fixed-weight, `p`-only and shuffled-label comparisons. Baseline scaling uses training statistics only.
+- **Exposure join.** When `exposure_by_account_v1.csv` is supplied, R1 exposure is joined by verified unique `account_ref` before features are built. Unmatched, missing or duplicate references fail loudly; exposure is never filled with zero.
+- **Provenance.** `comparison_model_config_v1.json` records the dataset version inferred from the input file names, the input file names and SHA-256 hashes, the score and class definitions, and the model-selection facts.
+- **Pseudonyms** use the single keyed implementation in `exposure_aggregation.py`. `QWRF_PSEUDONYM_KEY` must be set; there is no default key.
+- **Temporal split.** Training years 2015-2017, test years 2018-2019; other years are rejected.
+
+### Verification script (`verify_risk_layer.ps1`, Windows PowerShell)
+
+Set `QWRF_PSEUDONYM_KEY` (16+ bytes) first; the script stops without it. It generates v5 into a new temporary folder, runs R1 with `geography_master/geography_master_v1.csv`, runs the v5 comparison model (`run_risk_pipeline`, not the R5 aggregated score), checks its outputs, and deletes only that temporary folder. It does not touch `financial_train_test_data/` or the tracked `synthetic_training_report_v5.csv`.

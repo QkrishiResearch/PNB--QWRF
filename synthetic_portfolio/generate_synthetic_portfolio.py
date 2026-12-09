@@ -152,33 +152,92 @@ def _build_customers(
         for value in avoid_names
     }
 
+    given_names = lists["given_names"]
+    surnames = lists["surnames"]
+    middle_names = lists.get("middle_names", given_names)
+    base_combos = len(given_names) * len(surnames)
+    # Expand the synthetic name space only when the two-part pool cannot satisfy
+    # the district's unique-customer requirement. This preserves existing behavior
+    # for configs that fit within the original pool.
+    use_middle_name = n_customers > base_combos
+    middle_combos = len(given_names) * len(middle_names) * len(surnames)
+
+    # Deterministic synthetic suffixes (not real personal information) are used
+    # only as a last resort when the configured name lists cannot cover demand.
+    suffixes = ["", " B", " C", " D", " E", " F", " G", " H", " J", " K"]
+    max_combos = middle_combos * len(suffixes) if use_middle_name else base_combos * len(suffixes)
+    if n_customers > max_combos:
+        raise ValueError(
+            f"Unable to generate {n_customers} unique customer names for "
+            f"district {district!r}: only {max_combos} synthetic combinations "
+            "are available after deterministic expansion."
+        )
+
     for i in range(n_customers):
 
-        # Try up to 100 times to generate an allowed, unique name.
+        # Try up to 100 random draws, then fall back to deterministic search.
         for _ in range(100):
-            name = (
-                f"{lists['given_names'][rng.integers(len(lists['given_names']))]} "
-                f"{lists['surnames'][rng.integers(len(lists['surnames']))]}"
-            )
+            given = given_names[rng.integers(len(given_names))]
+            surname = surnames[rng.integers(len(surnames))]
+            suffix = suffixes[int(rng.integers(len(suffixes)))] if n_customers > (middle_combos if use_middle_name else base_combos) else ""
+            if use_middle_name:
+                middle = middle_names[rng.integers(len(middle_names))]
+                name = f"{given} {middle} {surname}{suffix}"
+            else:
+                name = f"{given} {surname}{suffix}"
 
             normalized_name = re.sub(
                 r"\s+", " ", name
             ).strip().casefold()
+            # The avoid list is checked on the two-part base name too, so adding
+            # a middle name or a letter suffix cannot reuse an avoided name.
+            base_name = f"{given} {surname}".strip().casefold()
 
             if (
                 normalized_name not in normalized_avoid_names
+                and base_name not in normalized_avoid_names
                 and normalized_name not in used_names
             ):
                 used_names.add(normalized_name)
                 break
 
         else:
-            raise ValueError(
-                f"Unable to generate a unique customer name for "
-                f"district {district!r} after 100 attempts. "
-                "The available name combinations may be exhausted "
-                "or excluded by the avoid list."
-            )
+            # Deterministic fallback: scan the constructed name space in a stable
+            # order so generation remains reproducible and never reuses identities.
+            found = None
+            if use_middle_name:
+                candidates = (
+                    (f"{g} {m} {s}{suffix}", f"{g} {s}")
+                    for suffix in suffixes
+                    for g in given_names
+                    for m in middle_names
+                    for s in surnames
+                )
+            else:
+                candidates = (
+                    (f"{g} {s}{suffix}", f"{g} {s}")
+                    for suffix in suffixes
+                    for g in given_names
+                    for s in surnames
+                )
+            for candidate, base in candidates:
+                normalized_name = re.sub(r"\s+", " ", candidate).strip().casefold()
+                if (
+                    normalized_name not in normalized_avoid_names
+                    and base.casefold() not in normalized_avoid_names
+                    and normalized_name not in used_names
+                ):
+                    found = candidate
+                    name = candidate
+                    used_names.add(normalized_name)
+                    break
+            if found is None:
+                raise ValueError(
+                    f"Unable to generate a unique customer name for "
+                    f"district {district!r} after exhausting deterministic "
+                    "synthetic name combinations. The available name combinations "
+                    "may be exhausted or excluded by the avoid list."
+                )
 
         branch = int(rng.integers(len(branch_ids)))
 

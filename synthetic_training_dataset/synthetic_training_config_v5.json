@@ -169,5 +169,6 @@
   "drop_columns": [
     "insurance_days_to_expiry",
     "insurance_coverage_ratio"
-  ]
+  ],
+  "exact_snapshot_totals": true
 }

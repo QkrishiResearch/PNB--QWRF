@@ -62,19 +62,39 @@ TEST_DATA_PATH = ISSUE_DIR / "v7_dataset" / "results" / "synthetic_training_v7_t
 PREDICTION_LINK_COLUMNS = ["snapshot_year", "branch ID", "sanction amount", "rate of interest", "loan_age_days"]
 
 
-def prediction_link_columns(n_rows: int, test_path: Path = TEST_DATA_PATH) -> pd.DataFrame:
-    """Return PREDICTION_LINK_COLUMNS for the test rows, checked against the FE test matrix.
+def prediction_link_columns(
+    n_rows: int,
+    fe_version: str,
+    is_tree: bool,
+    y_true: list[str] | None = None,
+    test_path: Path = TEST_DATA_PATH,
+) -> pd.DataFrame:
+    """Return PREDICTION_LINK_COLUMNS for the test rows, checked against the matrix
+    the selected model was actually scored on (its FE version and matrix type).
 
-    The FE test matrices keep the raw test-set row order; this is verified here on
-    sanction amount, loan age and snapshot year before the columns are attached.
+    Checks before the columns are attached:
+      * the selected matrix has the same rows as the raw test set: raw loan attributes
+        on the tree matrix (sanction amount, loan age, rate, year), year and class on
+        the linear matrix, and tree vs linear of the same version row for row;
+      * the predictions' own y_true sequence equals the raw asset class.
     """
     raw = pd.read_csv(test_path)
     if len(raw) != n_rows:
         raise ValueError(f"Test set has {len(raw)} rows but predictions have {n_rows}.")
-    tree_te = pd.read_csv(ISSUE_DIR / "feature_engineering_v1" / "transformed_test_tree.csv")
-    for col in ("sanction amount", "loan_age_days", "snapshot_year"):
+    fe_dir = ISSUE_DIR / fe_version
+    tree_te = pd.read_csv(fe_dir / "transformed_test_tree.csv")
+    for col in ("sanction amount", "loan_age_days", "rate of interest", "snapshot_year"):
         if not np.array_equal(tree_te[col].to_numpy(), raw[col].to_numpy()):
-            raise ValueError(f"FE test matrix is not in test-set row order (column {col!r}).")
+            raise ValueError(f"{fe_version} tree test matrix is not in test-set row order (column {col!r}).")
+    if not np.array_equal(tree_te["asset_class"].astype(str).to_numpy(), raw["asset class"].astype(str).to_numpy()):
+        raise ValueError(f"{fe_version} tree test matrix labels differ from the test set.")
+    if not is_tree:
+        lin_te = pd.read_csv(fe_dir / "transformed_test_linear.csv")
+        for col in ("snapshot_year", "asset_class"):
+            if not np.array_equal(lin_te[col].astype(str).to_numpy(), tree_te[col].astype(str).to_numpy()):
+                raise ValueError(f"{fe_version} linear test matrix is not in the same row order as its tree matrix ({col!r}).")
+    if y_true is not None and list(map(str, y_true)) != raw["asset class"].astype(str).tolist():
+        raise ValueError("Prediction y_true sequence differs from the test-set asset class.")
     link = raw[PREDICTION_LINK_COLUMNS].reset_index(drop=True)
     if link.duplicated().any():
         raise ValueError("Prediction link columns are not unique in the test set.")
@@ -289,7 +309,11 @@ def main() -> None:
         pred_df["y_pred"] = [order[i] for i in best["probs"].argmax(axis=1)]
         if tag == "5class":
             pred_df["p_stress_sma2_npa"] = best["probs"][:, 3] + best["probs"][:, 4]
-        pred_df = pd.concat([pred_df, prediction_link_columns(len(pred_df))], axis=1)
+        y_true_5 = [ORDER_5[i] for i in best_5["y_te"]]  # raw 5-class labels, same rows for both tracks
+        pred_df = pd.concat(
+            [pred_df, prediction_link_columns(len(pred_df), best["fe_version"], bool(best["is_tree"]), y_true=y_true_5)],
+            axis=1,
+        )
         pred_df.to_csv(RESULTS_DIR / f"best_model_test_predictions_{tag}.csv", index=False)
 
         pi = permutation_importance(
