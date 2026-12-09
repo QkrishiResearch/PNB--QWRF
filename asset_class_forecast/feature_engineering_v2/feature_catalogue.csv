@@ -1,0 +1,62 @@
+column,decision,reason
+split,EXCLUDED,constant / bookkeeping
+zone,EXCLUDED,constant (one value)
+facility type,EXCLUDED,constant
+scheme code,EXCLUDED,constant
+agri sector,EXCLUDED,constant (100% Crop Production)
+yield_anomaly_status,EXCLUDED,constant (all calculated)
+branch ID,EXCLUDED,identifier (185 levels)
+branch name,EXCLUDED,identifier
+customer ID,EXCLUDED,identifier
+customer name,EXCLUDED,identifier
+borrowers address,EXCLUDED,identifier
+account number,EXCLUDED,identifier
+pincode,EXCLUDED,"geo identifier (1,207 levels, nested in district)"
+days_past_due,EXCLUDED,LEAKAGE: determines the asset class one-to-one
+overdue amount,EXCLUDED,LEAKAGE: determined by the class
+asset class,EXCLUDED,target
+npa_flag,EXCLUDED,target-derived
+snapshot_year,EXCLUDED,"time index: test years never seen in training, cannot generalise"
+district_code,EXCLUDED,"identity: only 39 district-year weather values, lets a model memorise district-year (climate_zone/circle kept)"
+district_name,EXCLUDED,same as district_code
+reporting_date,EXCLUDED,raw date: used only to derive features
+account open date,EXCLUDED,raw date: loan_age_days already given
+insurance_start_date,EXCLUDED,raw date: used only to derive features
+insurance_end_date,EXCLUDED,raw date: used only to derive features
+sanction amount,SELECTED (tree & linear),block loan_raw
+rate of interest,SELECTED (tree & linear),block loan_raw
+loan_age_days,SELECTED (tree & linear),block loan_raw
+log_sanction,SELECTED (linear only: log_sanction),block loan_eng
+insured,SELECTED (tree & linear),block ins_raw
+ins_active,SELECTED (tree & linear),block ins_eng
+ins_expired,SELECTED (tree & linear),block ins_eng
+ins_pending,SELECTED (tree & linear),block ins_eng
+ins_days_to_expiry,SELECTED (tree & linear),block ins_eng
+yield_anomaly_zscore,SELECTED (tree & linear),block yield_raw
+yield_shortfall,"candidate, not adopted",block yield_eng
+yield_surplus,"candidate, not adopted",block yield_eng
+shortfall_x_insured,"candidate, not adopted",block yield_eng
+wx_kharif__rain_sum_z,"candidate, not adopted",block wx_raw
+wx_kharif__longest_dry_z,"candidate, not adopted",block wx_raw
+wx_kharif__max_5day_rain_z,"candidate, not adopted",block wx_raw
+wx_kharif__tmax_mean_z,"candidate, not adopted",block wx_raw
+wx_kharif__tmin_mean_z,"candidate, not adopted",block wx_raw
+wx_kharif__hot_days_z,"candidate, not adopted",block wx_raw
+wx_ne__tmax_mean_z,"candidate, not adopted",block wx_raw
+wx_ne__hot_days_z,"candidate, not adopted",block wx_raw
+wx_annual_crop__rain_sum_z,"candidate, not adopted",block wx_raw
+wx_annual_crop__rainy_days_z,"candidate, not adopted",block wx_raw
+wx_annual_crop__tmax_mean_z,"candidate, not adopted",block wx_raw
+wx_annual_crop__tmin_mean_z,"candidate, not adopted",block wx_raw
+heat_idx_kharif,SELECTED (tree & linear),block wx_comp
+rain_deficit_kharif,"candidate, not adopted",block wx_comp
+wet_extreme_kharif,SELECTED (tree & linear),block wx_comp
+dry_spell_kharif,SELECTED (tree & linear),block wx_comp
+ne_heat_idx,SELECTED (tree & linear),block wx_comp
+crop_win_rain_z,SELECTED (tree & linear),block wx_comp
+crop_win_tmax_z,SELECTED (tree & linear),block wx_comp
+climate_zone,SELECTED (tree & linear),block geo
+circle,SELECTED (tree & linear),block geo
+crop,SELECTED (tree & linear),block crop_raw
+crop_group,"candidate, not adopted",block crop_eng
+crop_model,"candidate, not adopted",block crop_eng

@@ -1,0 +1,16 @@
+feature,type,transformation
+sanction amount,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=0.73
+rate of interest,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-0.00
+loan_age_days,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=0.93
+insured,binary flag,passthrough
+yield_anomaly_zscore,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-1.94
+climate_zone,categorical,one-hot (linear); integer code (tree); unseen level -> all zeros
+circle,categorical,one-hot (linear); integer code (tree); unseen level -> all zeros
+crop,categorical,one-hot (linear); integer code (tree); unseen level -> all zeros
+ins_active,binary flag,passthrough
+ins_days_to_expiry,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=-0.64; NaN -> 0 plus explicit missing-indicator column (linear); NaN kept (tree)
+heat_idx_kharif,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=0.10
+wet_extreme_kharif,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=1.07
+ne_heat_idx,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=2.04
+crop_win_rain_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=0.48
+crop_win_tmax_z,continuous,z-score using TRAIN mean/sd (linear); raw (tree); skew=0.33
