@@ -1,0 +1,4 @@
+scenario_id,payout_treatment,delay_days,exclusion_treatment,weight,assumption_type,total_classified_records,synthetic_source_records,real_source_records,payout_rate,payout_amount,delay_is_observed,payout_is_observed
+C3_PAYOUT_AS_COVERED,covered_claim_paid,0.0,no_exclusion,0.3333333333333333,experimental_design_parameter,996,996,0,,,False,False
+C3_PAYOUT_DELAYED,covered_claim_paid_late,60.0,no_exclusion,0.3333333333333333,experimental_design_parameter,996,996,0,,,False,False
+C3_CLAIM_EXCLUDED,no_payout,,claim_excluded_or_rejected,0.3333333333333333,experimental_design_parameter,996,996,0,,,False,False

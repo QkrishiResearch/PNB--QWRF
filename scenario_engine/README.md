@@ -32,6 +32,9 @@ Six scenarios: baseline, dry kharif, heavy rain or flood, heat stress, cyclone, 
 - **Scenarios are insurance outcomes for a loss event:** paid as covered, paid 60 days late, or claim excluded or rejected. Equal design weights. No claim, payout or processing-time data exist in R2, so payout rates and amounts stay unspecified.
 - **Coverage status is not a scenario.** It is a known fact about each account from R2 and enters Problem A per account group (κ_g). `build_coverage_group_table` counts accounts per group (active, expiring, pending, no active cover) and states how outcomes apply. Pending and uncovered groups receive no payout in any scenario.
 - Only aggregate counts are exported, never account references.
+- **Input.** By default, `main()` runs R2 (`risk_layer.exposure_aggregation.run_insurance_classification`) on the v7 test portfolio, `asset_class_forecast/v7_dataset/results/synthetic_training_v7_test.csv`. These are the same accounts R3 and R5 score. R2 runs into a temporary folder, so C3 reproduces from a clean checkout. Pass `--r2-classification <file>` to use an existing R2 output instead.
+- R2 needs `QWRF_PSEUDONYM_KEY` for its `account_ref` column. The C3 files are aggregates, so they are identical whatever key is used.
+- **Current coverage groups** (996 accounts): active 461, expiring 28, pending 61, no active cover 446 (295 uninsured and 151 expired). These match R3.
 
 ## C4 scenario set (`scenario_set_builder.py`)
 
@@ -48,6 +51,8 @@ The Cartesian product of the six weather and three insurance scenarios: 18 scena
 - `weather_scenarios_c2_v1.csv`
 - `cyclone_severity_c2_v1.csv`
 - `cyclone_exposure_c2_v1.csv`
+- `insurance_scenarios_c3_v1.csv`
+- `insurance_coverage_groups_c3_v1.csv`
 - `scenario_set_v1.csv`
 
 ## Run (from the repository root)
@@ -56,4 +61,5 @@ The Cartesian product of the six weather and three insurance scenarios: 18 scena
 python -m pytest scenario_engine/tests -v
 python -m scenario_engine.forecast_sampler        # C1
 python -m scenario_engine.scenario_set_builder    # C2 and C4
+QWRF_PSEUDONYM_KEY='<secret, 16+ bytes>' python -m scenario_engine.insurance_scenarios   # C3
 ```

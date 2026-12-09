@@ -168,3 +168,40 @@ def test_coverage_groups_are_counted_not_weighted(insurance_data):
 def test_uncovered_groups_never_receive_a_payout():
     assert "no_payout" in COVERAGE_GROUP_TREATMENT["no_active_coverage"]
     assert "no_payout" in COVERAGE_GROUP_TREATMENT["pending"]
+
+
+# --- Reproducible C3 run (no dependency on git-ignored R2 outputs) ------------------
+
+def test_main_runs_r2_on_v7_portfolio_and_matches_committed_outputs(tmp_path, monkeypatch):
+    """C3 reproduces from a clean checkout and the committed files carry no account refs."""
+    from pathlib import Path
+
+    import scenario_engine.insurance_scenarios as c3
+
+    monkeypatch.setenv("QWRF_PSEUDONYM_KEY", "test-only-key-0123456789abcdef")
+    root = Path(c3.__file__).resolve().parent.parent
+    data = c3.load_r2_classification(root, None, c3.DEFAULT_PORTFOLIO)
+    groups = c3.build_coverage_group_table(data)
+    scenarios = c3.build_insurance_scenarios(data)
+
+    committed_dir = Path(c3.__file__).resolve().parent
+    committed_groups = pd.read_csv(committed_dir / "insurance_coverage_groups_c3_v1.csv")
+    committed_scen = pd.read_csv(committed_dir / "insurance_scenarios_c3_v1.csv")
+    # Compare through a CSV round trip, as main() writes them (None -> NaN).
+    groups.to_csv(tmp_path / "g.csv", index=False)
+    scenarios.to_csv(tmp_path / "s.csv", index=False)
+    pd.testing.assert_frame_equal(pd.read_csv(tmp_path / "g.csv"), committed_groups)
+    pd.testing.assert_frame_equal(pd.read_csv(tmp_path / "s.csv"), committed_scen)
+    for frame in (committed_groups, committed_scen):
+        assert "account_ref" not in frame.columns
+        assert "account number" not in frame.columns
+    assert int(committed_groups["record_count"].sum()) == len(data)
+
+
+def test_main_accepts_an_existing_r2_file(tmp_path, insurance_data):
+    import scenario_engine.insurance_scenarios as c3
+
+    path = tmp_path / "r2.csv"
+    insurance_data.to_csv(path, index=False)
+    data = c3.load_r2_classification(tmp_path, path, c3.DEFAULT_PORTFOLIO)
+    assert len(data) == len(insurance_data)

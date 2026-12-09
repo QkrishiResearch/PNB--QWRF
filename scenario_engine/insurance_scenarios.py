@@ -174,22 +174,49 @@ def build_insurance_scenarios(
     return result
 
 
-def main():
-    root = Path(__file__).resolve().parent.parent
+DEFAULT_PORTFOLIO = Path("asset_class_forecast") / "v7_dataset" / "results" / "synthetic_training_v7_test.csv"
 
-    input_path = (
-        root
-        / "risk_layer"
-        / "outputs"
-        / "insurance_classification_v1.csv"
-    )
+
+def load_r2_classification(root: Path, classification: Path | None, portfolio: Path) -> pd.DataFrame:
+    """R2 insurance classification: read an existing R2 output, or run R2 now.
+
+    By default R2 is run on the v7 test portfolio (the accounts R3/R5 score) into a
+    temporary folder, so the C3 outputs reproduce from a clean checkout. R2 needs
+    QWRF_PSEUDONYM_KEY for its account_ref column; C3 exports aggregates only, so the
+    key does not affect the C3 files.
+    """
+    if classification is not None:
+        return pd.read_csv(classification)
+    import tempfile
+
+    from risk_layer.exposure_aggregation import run_insurance_classification
+
+    with tempfile.TemporaryDirectory() as tmp:
+        run_insurance_classification(
+            portfolio_path=root / portfolio,
+            output_dir=tmp,
+            portfolio_insurance_source="synthetic",
+        )
+        return pd.read_csv(Path(tmp) / "insurance_classification_v1.csv")
+
+
+def main(argv: list[str] | None = None):
+    import argparse
+
+    root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(description="Build the C3 insurance scenarios and coverage groups.")
+    parser.add_argument("--r2-classification", type=Path, default=None,
+                        help="Existing R2 insurance_classification_v1.csv; default: run R2 on --portfolio.")
+    parser.add_argument("--portfolio", type=Path, default=DEFAULT_PORTFOLIO,
+                        help="Portfolio for R2 when --r2-classification is not given (repo-relative).")
+    args = parser.parse_args(argv)
 
     output_path = (
         Path(__file__).resolve().parent
         / "insurance_scenarios_c3_v1.csv"
     )
 
-    insurance_data = pd.read_csv(input_path)
+    insurance_data = load_r2_classification(root, args.r2_classification, args.portfolio)
 
     scenarios = build_insurance_scenarios(insurance_data)
     coverage_groups = build_coverage_group_table(insurance_data)
