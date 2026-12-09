@@ -87,7 +87,10 @@ def test_committed_baseline_reproduces_m6_and_stress_scenarios_never_lower_p(com
         assert summ.loc[sid, "wrong_direction_c5"] == 0.0
         # Mean R5 score cannot fall: score = 100 r min(1, p + k s) is non-decreasing in p.
         assert summ.loc[sid, "mean_p_s"] >= summ.loc[sid, "mean_p_m6"]
-    assert summ.loc["C2_HEAVY_RAIN_FLOOD", "mean_p_s"] >= summ.loc["C2_HEAVY_RAIN_FLOOD", "mean_p_m6"]
+    # Scenarios with no anomaly dimensions leave every account unchanged.
+    for sid in ("C2_BASELINE", "C2_CYCLONE"):
+        np.testing.assert_allclose(acc[f"p_s__{sid}"], acc["p_m6"], atol=1e-6)
+        assert summ.loc[sid, "share_up"] == 0.0 and summ.loc[sid, "share_down"] == 0.0
 
 
 def test_committed_weighted_view_and_no_identifiers(committed):
@@ -102,8 +105,43 @@ def test_pipeline_reproduces_committed_outputs(tmp_path):
     res = c5.run(out_dir=tmp_path)
     for name in ("scenario_stress_by_account_c5_v1.csv", "scenario_stress_by_group_c5_v1.csv"):
         pd.testing.assert_frame_equal(pd.read_csv(tmp_path / name), pd.read_csv(OUT / name))
-    # The M6-direct comparison needs the git-ignored M6 model file; compare everything else.
-    drop = ["direction_agreement_m6_direct", "wrong_direction_m6_direct"]
-    pd.testing.assert_frame_equal(pd.read_csv(tmp_path / "scenario_stress_summary_c5_v1.csv").drop(columns=drop),
-                                  pd.read_csv(OUT / "scenario_stress_summary_c5_v1.csv").drop(columns=drop))
+    pd.testing.assert_frame_equal(pd.read_csv(tmp_path / "scenario_stress_summary_c5_v1.csv"),
+                                  pd.read_csv(OUT / "scenario_stress_summary_c5_v1.csv"))
     assert res["metrics"]["constraints"] == c5.documented_signs()
+    # The M6-direct check needs the git-ignored M6 model; when it is available and verified,
+    # it must match the committed check file, and it is never written as blanks.
+    check = tmp_path / c5.M6_CHECK_FILE
+    if check.exists():
+        pd.testing.assert_frame_equal(pd.read_csv(check), pd.read_csv(OUT / c5.M6_CHECK_FILE))
+    committed_check = pd.read_csv(OUT / c5.M6_CHECK_FILE).set_index("scenario_id")
+    stress = ["C2_DRY_KHARIF", "C2_HEAVY_RAIN_FLOOD", "C2_HEAT_STRESS", "C2_COMPOUND_DRY_HEAT"]
+    assert committed_check.loc[stress].notna().all().all()  # the evidence behind the README table
+
+
+def test_yield_link_cannot_overwrite_the_default_outputs():
+    with pytest.raises(ValueError, match="own --outdir"):
+        c5.run(out_dir=c5.OUT_DIR, yield_link_z=-1.28)
+
+
+def test_matrix_order_and_crop_coverage_are_checked():
+    raw = pd.read_csv(c5.TEST_PORTFOLIO)
+    shuffled = raw.sample(frac=1.0, random_state=0).reset_index(drop=True)
+    with pytest.raises(ValueError, match="row order"):
+        c5.load_matrices(shuffled)
+    with pytest.raises(ValueError, match="No generator weather rule"):
+        c5.check_crop_coverage(pd.Series(["rice", "quinoa"]))
+
+
+def test_unverified_m6_model_is_not_used(monkeypatch, tmp_path):
+    X_tr, X_te, *_ = c5.load_matrices()
+    monkeypatch.setattr(c5, "M6_MODEL", tmp_path / "missing.joblib")
+    assert c5.load_verified_m6(X_te, np.zeros(len(X_te))) is None
+
+
+def test_agreement_excludes_unchanged_accounts():
+    dg = np.array([1.0, 1.0, 1.0, -1.0])
+    dp = np.array([0.1, 0.0, -0.1, 0.0])
+    moved = np.abs(dg) > 0
+    assert c5._agreement(dp, dg, moved) == 0.5      # of the 2 moved by both, 1 agrees
+    assert c5._unresponsive(dp, moved) == 0.5
+    assert c5._wrong(dp, dg, moved) == 0.25

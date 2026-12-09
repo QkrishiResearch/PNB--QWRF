@@ -98,9 +98,26 @@ def documented_signs(config_path: Path = GENERATOR_CONFIG) -> dict[str, int]:
 
 # --- Data and models -------------------------------------------------------------------
 
-def load_matrices():
-    """FE v1 tree matrices in the form M6 was trained on, plus binary stress labels."""
+ORDER_CHECK_COLUMNS = ("snapshot_year", "sanction amount", "loan_age_days", "rate of interest")
+
+
+def check_matrix_order(xt_te: pd.DataFrame, raw: pd.DataFrame) -> None:
+    """The FE test matrix must be in the v7 test portfolio's row order (scenario changes are added by position)."""
+    if len(xt_te) != len(raw):
+        raise ValueError(f"FE test matrix has {len(xt_te)} rows, portfolio {len(raw)}.")
+    for col in ORDER_CHECK_COLUMNS:
+        if not np.array_equal(xt_te[col].to_numpy(), raw[col].to_numpy()):
+            raise ValueError(f"FE test matrix is not in portfolio row order (column {col!r}).")
+
+
+def load_matrices(raw: pd.DataFrame | None = None):
+    """FE v1 tree matrices in the form M6 was trained on, plus binary stress labels.
+
+    With `raw`, the test matrix's row order is checked against the portfolio.
+    """
     _, _, xt_tr, xt_te, _, feats = load_fe_bundle(FE_VERSION)
+    if raw is not None:
+        check_matrix_order(xt_te, raw)
     X_tr, X_te, _ = _prep_tree_cats(xt_tr, xt_te, feats, as_int=False)
     y_tr = xt_tr["asset_class"].astype(str).isin(STRESS_CLASSES).astype(int).to_numpy()
     y_te = xt_te["asset_class"].astype(str).isin(STRESS_CLASSES).astype(int).to_numpy()
@@ -145,6 +162,13 @@ def apply_scenario(X: pd.DataFrame, scenario: pd.Series, yield_link_z: float | N
     return out
 
 
+def check_crop_coverage(crops: pd.Series, config_path: Path = GENERATOR_CONFIG) -> None:
+    rules = json.loads(Path(config_path).read_text(encoding="utf-8"))["crop_weather_stress_rules"]
+    missing = sorted(set(crops.astype(str)) - set(rules))
+    if missing:
+        raise ValueError(f"No generator weather rule for crop(s) {missing}; cannot check scenario directions.")
+
+
 def generator_stress(frame: pd.DataFrame, crops: pd.Series, config_path: Path = GENERATOR_CONFIG) -> np.ndarray:
     """The generator's crop_stress term (generate_v7.py) for direction checks."""
     cfg = json.loads(Path(config_path).read_text(encoding="utf-8"))
@@ -163,15 +187,25 @@ def generator_stress(frame: pd.DataFrame, crops: pd.Series, config_path: Path = 
 
 # --- Pipeline ----------------------------------------------------------------------------
 
+M6_MODEL = TRAIN1 / "results" / "best_5class_model.joblib"
+M6_CHECK_FILE = "scenario_stress_m6_direct_check_c5_v1.csv"
+
+
 def run(out_dir: Path = OUT_DIR, yield_link_z: float | None = None) -> dict:
+    out = Path(out_dir)
+    if yield_link_z is not None and out.resolve() == OUT_DIR.resolve():
+        raise ValueError("--yield-link-z is an optional assumption: write it to its own --outdir, "
+                         "not over the committed default (no-link) outputs.")
     signs = documented_signs()
-    X_tr, X_te, y_tr, y_te, years, feats = load_matrices()
     raw = pd.read_csv(TEST_PORTFOLIO)
+    check_crop_coverage(raw["crop"])
+    X_tr, X_te, y_tr, y_te, years, feats = load_matrices(raw)
     m6 = pd.read_csv(M6_PREDICTIONS)
     link = raw[PREDICTION_LINK_COLUMNS]
     if not link.reset_index(drop=True).equals(m6[PREDICTION_LINK_COLUMNS].reset_index(drop=True)):
         raise ValueError("M6 predictions are not in v7 test order (link columns differ).")
     p_m6 = m6["p_stress_sma2_npa"].to_numpy(float)
+    m6_model = load_verified_m6(X_te, p_m6)
 
     constrained = make_model(feats, signs).fit(X_tr, y_tr)
     free = make_model(feats, None).fit(X_tr, y_tr)
@@ -184,8 +218,9 @@ def run(out_dir: Path = OUT_DIR, yield_link_z: float | None = None) -> dict:
     account["district_code"] = raw["district_code"].to_numpy()
     account["district_name"] = raw["district_name"].to_numpy()
     account["p_m6"] = p_m6
-    summary = []
+    summary, m6_check = [], []
     g_obs = generator_stress(raw, raw["crop"])
+    p_m6_model = m6_p(m6_model, X_te) if m6_model is not None else None
     p_weighted = np.zeros(len(raw))
     for sid, row in scen.iterrows():
         Xs = apply_scenario(X_te, row, yield_link_z)
@@ -196,18 +231,23 @@ def run(out_dir: Path = OUT_DIR, yield_link_z: float | None = None) -> dict:
         raw_s = apply_scenario(raw, row)  # generator check uses weather only (no yield link)
         dg = generator_stress(raw_s, raw["crop"]) - g_obs
         moved = np.abs(dg) > 1e-9
-        dp_m6_direct = m6_direct_delta(Xs, X_te)
+        if m6_model is not None:
+            dp_m6 = m6_p(m6_model, Xs) - p_m6_model
+            m6_check.append({"scenario_id": sid, "mean_dp_m6_direct": float(dp_m6.mean()),
+                             "share_down_m6_direct": float((dp_m6 < -1e-9).mean()),
+                             "direction_agreement_m6_direct": _agreement(dp_m6, dg, moved),
+                             "wrong_direction_m6_direct": _wrong(dp_m6, dg, moved)})
         summary.append({
             "scenario_id": sid, "weight": float(weights[sid]),
             "mean_p_m6": float(p_m6.mean()), "mean_p_s": float(p_s.mean()),
             "mean_dp": float((p_s - p_m6).mean()),
             "share_up": float((p_s - p_m6 > 1e-9).mean()), "share_down": float((p_s - p_m6 < -1e-9).mean()),
             "generator_share_up": float((dg > 1e-9).mean()),
+            # Of the accounts the generator moves: same direction among those C5 moves (no change excluded),
+            # share C5 leaves unchanged, and share moved the opposite way.
             "direction_agreement_c5": _agreement(p_s - p_m6, dg, moved),
-            "direction_agreement_m6_direct": _agreement(dp_m6_direct, dg, moved),
-            # Share of the accounts the generator moves that move the OPPOSITE way (no change is not counted).
+            "unresponsive_c5": _unresponsive(p_s - p_m6, moved),
             "wrong_direction_c5": _wrong(p_s - p_m6, dg, moved),
-            "wrong_direction_m6_direct": _wrong(dp_m6_direct, dg, moved),
             "yield_link_z": yield_link_z,
         })
     account["p_s__weighted"] = p_weighted
@@ -231,8 +271,12 @@ def run(out_dir: Path = OUT_DIR, yield_link_z: float | None = None) -> dict:
         account_count=("p_m6", "size"), p_g=("p_m6", "mean"),
         **{f"p_g_s__{sid}": (f"p_s__{sid}", "mean") for sid in [*scen.index, "weighted"]},
     )
-    out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    if m6_check:
+        pd.DataFrame(m6_check).round(6).to_csv(out / M6_CHECK_FILE, index=False)
+    else:
+        print(f"Note: {M6_MODEL.name} not available or not matching the committed predictions; "
+              f"{M6_CHECK_FILE} left unchanged.")
     account.round(6).to_csv(out / "scenario_stress_by_account_c5_v1.csv", index=False)
     groups.round(6).to_csv(out / "scenario_stress_by_group_c5_v1.csv", index=False)
     summary_df = pd.DataFrame(summary).round(6)
@@ -241,22 +285,38 @@ def run(out_dir: Path = OUT_DIR, yield_link_z: float | None = None) -> dict:
     return {"account": account, "groups": groups, "summary": summary_df, "metrics": metrics}
 
 
-def m6_direct_delta(Xs: pd.DataFrame, X_te: pd.DataFrame) -> np.ndarray:
-    """Change in M6's own p when it is re-scored directly on the scenario (the rejected approach)."""
+def m6_p(model, X: pd.DataFrame) -> np.ndarray:
+    pr = model.predict_proba(X)
+    return pr[:, 3] + pr[:, 4]
+
+
+def load_verified_m6(X_te: pd.DataFrame, p_m6: np.ndarray):
+    """The git-ignored M6 model, only if it reproduces the committed p (else None).
+
+    Used only for the M6-direct comparison file; never for p_s.
+    """
+    if not M6_MODEL.exists():
+        return None
     import joblib
 
-    path = TRAIN1 / "results" / "best_5class_model.joblib"
-    if not path.exists():
-        return np.full(len(X_te), np.nan)
-    model = joblib.load(path)
-    p = lambda X: model.predict_proba(X)[:, 3] + model.predict_proba(X)[:, 4]  # noqa: E731
-    return p(Xs) - p(X_te)
+    model = joblib.load(M6_MODEL)
+    if not np.allclose(m6_p(model, X_te), p_m6, atol=1e-6):
+        return None
+    return model
 
 
 def _agreement(dp: np.ndarray, dg: np.ndarray, moved: np.ndarray) -> float:
-    if not moved.any() or np.isnan(dp).all():
+    """Same direction as the generator, among accounts both move (no change excluded)."""
+    both = moved & (np.abs(dp) > 1e-9)
+    if not both.any():
         return float("nan")
-    return float((np.sign(dp[moved]) == np.sign(dg[moved])).mean())
+    return float((np.sign(dp[both]) == np.sign(dg[both])).mean())
+
+
+def _unresponsive(dp: np.ndarray, moved: np.ndarray) -> float:
+    if not moved.any():
+        return float("nan")
+    return float((np.abs(dp[moved]) <= 1e-9).mean())
 
 
 def _wrong(dp: np.ndarray, dg: np.ndarray, moved: np.ndarray) -> float:
@@ -278,7 +338,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="C5: scenario-adjusted stress probability p_s (Issue #93).")
     ap.add_argument("--yield-link-z", type=float, default=None,
                     help="Optional assumed weather-to-yield link: in stressed scenarios set the yield anomaly z to at most this.")
-    ap.add_argument("--outdir", type=Path, default=OUT_DIR)
+    ap.add_argument("--outdir", type=Path, default=OUT_DIR,
+                    help="Output folder. Required (and must differ from the default) with --yield-link-z.")
     a = ap.parse_args(argv)
     res = run(a.outdir, a.yield_link_z)
     pd.set_option("display.width", 220)

@@ -90,8 +90,18 @@ Flood moves both ways in the generator as well: more total rain lowers stress fo
 **Outputs:**
 - `scenario_stress_by_account_c5_v1.csv`: non-identifying link columns, crop, district, `p_m6`, `p_s__<scenario>`, and `p_s__weighted` (the C2 design weights).
 - `scenario_stress_by_group_c5_v1.csv`: district × crop `p_g`, and `p_g_s` per scenario and weighted.
-- `scenario_stress_summary_c5_v1.csv`: per-scenario mean change, shares up and down, and direction checks against the generator for C5 and for M6 re-scored directly.
+- `scenario_stress_summary_c5_v1.csv`: per-scenario mean change and shares up and down. Against the generator, of the accounts it moves, three direction checks:
+  - `direction_agreement_c5`: same direction, among accounts C5 also moves;
+  - `unresponsive_c5`: share C5 leaves unchanged;
+  - `wrong_direction_c5`: share moved the opposite way.
+- `scenario_stress_m6_direct_check_c5_v1.csv`: the same checks for M6 re-scored directly, the evidence for the table above.
+  - It needs the git-ignored `best_5class_model.joblib`, and is written only when that model reproduces the committed `p_stress_sma2_npa`. Otherwise it is left unchanged, never blanked.
 - `scenario_stress_model_c5_v1.json`: constraints, CV and test metrics, yield-link setting, xgboost version.
+
+**Safeguards:**
+- `--yield-link-z` must be given its own `--outdir`; it cannot overwrite the default no-link outputs.
+- The FE test matrix is checked against the portfolio row order (year, sanction amount, loan age, rate), because scenario changes are added by position.
+- A portfolio crop without a generator rule stops the run with a clear error.
 
 ## Outputs
 
