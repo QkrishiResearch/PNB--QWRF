@@ -76,16 +76,26 @@ def target_anchor_mode(config: dict) -> str:
         are fitted on the anomaly minus its per-crop training mean, so they predict only
         weather-driven deviations from the long-run normal.
 
-    Interval residuals are always measured against the actual anomaly. Under `zero` they
-    therefore include the training years' average departure: the year-level shift the
-    forecast does not predict (the cause of the 2018 miss). That is intended, so the
-    intervals cover year effects instead of only within-year noise.
+    Interval residuals (in-sample and out-of-fold) are measured against the anchored
+    target, i.e. the anomaly minus the per-crop training mean the model was not asked to
+    predict (`anchored_target`). Measuring them against the raw anomaly was tested and
+    was worse on the 2018-2019 years: calibrated coverage 74-77% against 77-79%, and a
+    higher interval score.
     """
     # A config without the key gets the committed design (zero), never the superseded one.
     mode = config.get("target_anchor", {}).get("mode", "zero")
     if mode not in ANCHOR_MODES:
         raise ValueError(f"target_anchor.mode must be one of {ANCHOR_MODES}, got {mode!r}")
     return mode
+
+
+def anchored_target(df_fit: pd.DataFrame, df_eval: pd.DataFrame, target_col: str, mode: str) -> np.ndarray:
+    """`df_eval`'s anomaly minus the per-crop means of `df_fit` (unchanged under training_mean).
+
+    The scale models are fitted and residuals are measured on.
+    """
+    means, gmean = crop_training_means(df_fit, target_col)
+    return df_eval[target_col].values - anchor_offsets(df_eval, means, gmean, mode)
 
 
 def crop_training_means(df_train: pd.DataFrame, target_col: str) -> tuple[dict, float]:
@@ -292,7 +302,8 @@ def oof_abs_residuals(df_train, available_features, config, target, scale_target
         idx = [pos[i] for i in inner_te.index]
         for m in names:
             pred, _ = predict_model(m, inner_tr, inner_te, feats, config, target, s_in_tr, s_in_te)
-            res[m][idx] = np.abs(inner_te[target].values - pred)
+            y_ref = anchored_target(inner_tr, inner_te, target, target_anchor_mode(config))
+            res[m][idx] = np.abs(y_ref - pred)
     return res
 
 
@@ -504,7 +515,7 @@ def run_training_pipeline(
         oof = oof_abs_residuals(df_train, available_weather, config, target_col, scale_target, active_models=selected_models) if use_oof else None
         print(f"Prediction intervals: {interval_status}")
         train_base_preds = baseline.predict(df_train)
-        lo, hi, lo_in, hi_in, n_cal = make_intervals("Climatology", base_preds, train_base_preds, y_train, oof,
+        lo, hi, lo_in, hi_in, n_cal = make_intervals("Climatology", base_preds, train_base_preds, y_train - off_train, oof,
                                                      s_crop_train, s_crop_test, confidence_level)
 
         for i, row in df_test.reset_index(drop=True).iterrows():
@@ -558,7 +569,7 @@ def run_training_pipeline(
 
             # Prediction intervals (calibrated default plus the in-sample interval for comparison)
             train_preds = model.predict(X_train) * s_train
-            lo, hi, lo_in, hi_in, n_cal = make_intervals(m_name, test_preds, train_preds, y_train, oof,
+            lo, hi, lo_in, hi_in, n_cal = make_intervals(m_name, test_preds, train_preds, y_train - off_train, oof,
                                                          s_crop_train, s_crop_test, confidence_level)
 
             # Record individual test predictions
@@ -760,7 +771,7 @@ if __name__ == "__main__":
     parser.add_argument("--results-dir", default="yield_forecast/results")
     parser.add_argument("--target-anchor", choices=ANCHOR_MODES, default=None,
                         help="Override target_anchor.mode: zero (committed default since #92) or training_mean (original #50 design). "
-                             "Experiment scripts read model_config.json and do not see this override.")
+                             "The experiment_*.py scripts take the same --target-anchor flag.")
     parser.add_argument("--no-scale-target", action="store_true",
                         help="Train on the raw kg/ha anomaly (original v1 behaviour)")
     args = parser.parse_args()

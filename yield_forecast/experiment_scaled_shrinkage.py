@@ -47,9 +47,11 @@ SENSITIVITY_W = [0.25, 0.5, 0.75, 1.0]
 KEY = ["fold", "district_code", "crop"]
 
 
-def run(dataset, config, outdir):
+def run(dataset, config, outdir, target_anchor=None):
     with open(config, encoding="utf-8") as f:
         cfg = json.load(f)
+    if target_anchor is not None:  # same override as train_forecast.py --target-anchor (Issue #92)
+        cfg.setdefault("target_anchor", {})["mode"] = target_anchor
     target = cfg["target_column"]
     raw = pd.read_csv(dataset)
     df = raw[raw["usable_for_forward_chaining_eval"] == True].copy()  # noqa: E712
@@ -140,11 +142,13 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default="ml_ready_dataset/ml_ready_dataset_v1.csv")
     ap.add_argument("--config", default="yield_forecast/models/model_config.json")
+    ap.add_argument("--target-anchor", choices=["zero", "training_mean"], default=None,
+                    help="Override target_anchor.mode from the config (Issue #92).")
     ap.add_argument("--outdir", default="yield_forecast/results/experiments")
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
 
-    p = run(a.dataset, a.config, a.outdir)
+    p = run(a.dataset, a.config, a.outdir, target_anchor=a.target_anchor)
     scaled_only = summarise(p, "scaled_target", 1.0)
     primary = summarise(p, "scaled_target+shrink", PRIMARY_W)
     comp = pd.concat([scaled_only, primary[primary.model != "Climatology"]], ignore_index=True)

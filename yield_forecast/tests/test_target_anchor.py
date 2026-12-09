@@ -80,3 +80,25 @@ def test_committed_predictions_use_zero_climatology():
     # The previous design is kept for comparison.
     old = pd.read_csv(RESULTS / "experiments" / "training_mean_anchor_v1" / "predictions_forward_chaining_v1.csv")
     assert not np.allclose(old.loc[old["model"] == "Climatology", "predicted_yield_anomaly"], 0.0)
+
+
+def test_anchored_target_is_the_residual_reference():
+    from yield_forecast.train_forecast import anchored_target
+
+    tr, te = _frames(offset=400.0)
+    raw = anchored_target(tr, te, "y", "training_mean")
+    np.testing.assert_allclose(raw, te["y"].values)          # old design: residuals vs the raw anomaly
+    zero = anchored_target(tr, te, "y", "zero")
+    expected = te["y"].values - te["crop"].map(tr.groupby("crop")["y"].mean()).values
+    np.testing.assert_allclose(zero, expected)               # zero anchor: vs the anchored target
+
+
+@pytest.mark.parametrize("module", ["experiment_five_year_loyo", "experiment_lodo",
+                                    "experiment_scaled_shrinkage", "experiment_calibrated_intervals"])
+def test_experiments_accept_the_anchor_override(module):
+    import importlib
+    import inspect
+
+    mod = importlib.import_module(f"yield_forecast.{module}")
+    assert "target_anchor" in inspect.signature(mod.run).parameters
+    assert "--target-anchor" in inspect.getsource(mod)

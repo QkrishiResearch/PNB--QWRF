@@ -268,12 +268,12 @@ risk_score = 100 x net exposure at risk / balance            (0 to 100)
 
 | | Normal | Stress view |
 |---|---|---|
-| Low / Medium / High / Critical | 526 / 213 / 138 / 119 | 362 / 302 / 152 / 180 |
-| Mean score | 22.6 | 29.6 |
-| Net exposure at risk | ₹14.8 crore | ₹19.0 crore |
+| Low / Medium / High / Critical | 526 / 213 / 138 / 119 | 362 / 299 / 155 / 180 |
+| Mean score | 22.6 | 29.7 |
+| Net exposure at risk | ₹14.8 crore | ₹19.1 crore |
 
-- 279 accounts (28%) move up at least one class; none move down. The average addition is 7.0 points.
-- The biggest moves are in dryland districts and crops: Anantapuramu (+18.7 points on average), YSR (+10.5) and Prakasam (+8.5); pearl millet (+19.0), sesamum (+14.4), groundnut (+13.9) and pigeonpea (+13.3). Their forecast ranges have the deepest downside.
+- 283 accounts (28%) move up at least one class; none move down. The average addition is 7.1 points.
+- The biggest moves are in dryland districts and crops: Anantapuramu (+19.0 points on average), YSR (+10.8) and Prakasam (+8.7); pearl millet (+19.3), sesamum (+14.4), groundnut (+14.2) and pigeonpea (+13.6). Their forecast ranges have the deepest downside.
 
 **Evaluation against the synthetic 2018–2019 labels** (`y = SMA 2 or NPA`):
 
@@ -281,7 +281,7 @@ risk_score = 100 x net exposure at risk / balance            (0 to 100)
 |---|---|---|---|---|
 | **R5 risk score** | **0.874** | **0.747** | 30.3% | 48.1% |
 | **R5 priority rank (₹)** | 0.806 | 0.674 | 48.0% | 71.4% |
-| R5 stress view | 0.841 | 0.714 | 30.6% | 45.2% |
+| R5 stress view | 0.841 | 0.713 | 30.6% | 44.2% |
 | `p` alone (M6) | 0.850 | 0.720 | 26.6% | 47.3% |
 | balance × `p` (₹) | 0.775 | 0.632 | **48.8%** | 70.5% |
 | Fixed-weight rule | 0.690 | 0.506 | 17.4% | 33.3% |

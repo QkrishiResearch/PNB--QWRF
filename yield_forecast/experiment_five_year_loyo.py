@@ -106,9 +106,11 @@ def fold_frames(keys, Y, dists, W, wcols, years, t_idx):
     return fr[fr["year"] != years[t_idx]].copy(), fr[fr["year"] == years[t_idx]].copy(), feats
 
 
-def run(dataset, config):
+def run(dataset, config, target_anchor=None):
     with open(config, encoding="utf-8") as f:
         cfg = json.load(f)
+    if target_anchor is not None:  # same override as train_forecast.py --target-anchor (Issue #92)
+        cfg.setdefault("target_anchor", {})["mode"] = target_anchor
     fs = cfg["feature_selection"]
     keys, Y, dists, W, wcols, years = load_arrays(dataset)
     recs, sel_log = [], []
@@ -240,13 +242,15 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default="ml_ready_dataset/ml_ready_dataset_v1.csv")
     ap.add_argument("--config", default="yield_forecast/models/model_config.json")
+    ap.add_argument("--target-anchor", choices=["zero", "training_mean"], default=None,
+                    help="Override target_anchor.mode from the config (Issue #92).")
     ap.add_argument("--outdir", default="yield_forecast/results/experiments")
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
 
     keys, Y, dists, W, wcols, years = load_arrays(a.dataset)
     val = verify_against_source(a.dataset, keys, Y, dists, W, wcols, years)
-    p, sel = run(a.dataset, a.config)
+    p, sel = run(a.dataset, a.config, target_anchor=a.target_anchor)
     comp = summarise(p, years)
     crop = by_crop(p)
 

@@ -40,9 +40,11 @@ from yield_forecast.train_forecast import (
 KEY = ["district_code", "year", "crop"]
 
 
-def run(dataset, config):
+def run(dataset, config, target_anchor=None):
     with open(config, encoding="utf-8") as f:
         cfg = json.load(f)
+    if target_anchor is not None:  # same override as train_forecast.py --target-anchor (Issue #92)
+        cfg.setdefault("target_anchor", {})["mode"] = target_anchor
     target = cfg["target_column"]
     fs = cfg["feature_selection"]
     raw = pd.read_csv(dataset)
@@ -130,11 +132,13 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default="ml_ready_dataset/ml_ready_dataset_v1.csv")
     ap.add_argument("--config", default="yield_forecast/models/model_config.json")
+    ap.add_argument("--target-anchor", choices=["zero", "training_mean"], default=None,
+                    help="Override target_anchor.mode from the config (Issue #92).")
     ap.add_argument("--outdir", default="yield_forecast/results/experiments")
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
 
-    p = run(a.dataset, a.config)
+    p = run(a.dataset, a.config, target_anchor=a.target_anchor)
     overall = summarise(p)
     overall.to_csv(os.path.join(a.outdir, "lodo_forward_chaining_comparison_v1.csv"), index=False)
     by_year = pd.concat([summarise(p, y).assign(test_year=y) for y in sorted(p.year.unique())], ignore_index=True)
