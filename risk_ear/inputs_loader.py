@@ -84,7 +84,8 @@ def attach_m6_predictions(portfolio: pd.DataFrame, m6_preds: pd.DataFrame) -> pd
         raise ValueError("M6 predictions contain missing probabilities.")
     if (np.abs(probs.sum(axis=1) - 1.0) > 1e-6).any():
         raise ValueError("M6 class probabilities do not sum to 1.")
-    if (np.abs(p_stress - (m6_preds["prob_SMA 2"].to_numpy(float) + m6_preds["prob_NPA"].to_numpy(float))) > 1e-9).any():
+    # 1e-6, as for the probability sum: float32 learners (e.g. XGBoost) round at ~1e-7.
+    if (np.abs(p_stress - (m6_preds["prob_SMA 2"].to_numpy(float) + m6_preds["prob_NPA"].to_numpy(float))) > 1e-6).any():
         raise ValueError("M6 p_stress_sma2_npa is not P(SMA 2) + P(NPA).")
 
     preds = m6_preds[[*M6_LINK_COLUMNS, "y_true", "p_stress_sma2_npa"]]

@@ -12,7 +12,26 @@ Protocol:
       2019 <- {2015, 2016, 2017, 2018}
     Zero 2019 information enters 2018 baselines.
 
-Zero silent imputation: missing or zero-spread observations stay NaN.
+Baseline spread (Issue #94):
+  With LOYO inside 2015-2017 every training-year baseline has only 2 reference
+  years, so a district's own sample std can be near zero (e.g. 0.71 kg/ha) and
+  z-scores explode (up to |z| = 1,927). The spread used is therefore
+
+      baseline_std = max(own_std, pooled_std)
+
+  where pooled_std is the pooled within-district spread of all districts in the same
+  pool (same crop for yield, same feature for weather) over the SAME reference years
+  as the target, so no additional years enter any baseline:
+      pooled_var = sum_d sum_y (v_dy - mean_d)^2 / sum_d (n_d - 1)
+  Yield pools relative deviations ((v - mean_d) / mean_d), because yield levels
+  differ between districts; pooled_std = pooled_cv x |own mean|. Weather pools
+  absolute deviations. If the pool has fewer than MIN_POOLED_DF degrees of freedom
+  the row is marked `insufficient_pooled_history` (NaN), never guessed.
+  `own_baseline_std`, `pooled_baseline_std`, `pooled_df` and `baseline_std_source`
+  are written for every row.
+
+Zero silent imputation: missing observations, and rows without a usable own or
+pooled spread, stay NaN.
 """
 from __future__ import annotations
 
@@ -30,6 +49,7 @@ V6_CONFIG_PATH = ASSET_DIR / "v6_dataset" / "synthetic_training_config_v6.json"
 OUT_DIR = Path(__file__).resolve().parent / "results"
 
 TRAIN_YEARS = (2015, 2016, 2017)
+MIN_POOLED_DF = 3
 TEST_YEARS = (2018, 2019)
 
 
@@ -42,14 +62,66 @@ def reference_years_for_target(target_year: int) -> tuple[list[int], str]:
     raise ValueError(f"Unsupported target year: {target_year}")
 
 
+def pooled_spread(
+    df: pd.DataFrame,
+    district_col: str,
+    value_col: str,
+    ref_years: list[int],
+    eligible_col: str | None = None,
+    relative: bool = False,
+) -> tuple[float, int]:
+    """Pooled within-district spread over `ref_years` for one pool (all districts).
+
+    Returns (pooled std, pooled degrees of freedom). With `relative`, deviations are
+    divided by each district's reference mean, so the result is a pooled CV.
+    """
+    ref = df[df["year"].isin(ref_years)]
+    if eligible_col:
+        ref = ref[ref[eligible_col].astype(bool)]
+    ss, dof = 0.0, 0
+    for _, g in ref.groupby(district_col):
+        vals = pd.to_numeric(g[value_col], errors="coerce").dropna().to_numpy(dtype=float)
+        if len(vals) < 2:
+            continue
+        m = float(np.mean(vals))
+        if relative:
+            if m == 0.0:
+                continue
+            dev = (vals - m) / m
+        else:
+            dev = vals - m
+        ss += float(np.sum(dev ** 2))
+        dof += len(vals) - 1
+    return (float(np.sqrt(ss / dof)) if dof > 0 else np.nan), dof
+
+
 def compute_group_anomalies(
     df: pd.DataFrame,
     group_cols: list[str],
     value_col: str,
     eligible_col: str | None = None,
     min_obs: int = 2,
+    pool_cols: list[str] | None = None,
+    relative_pool: bool = False,
+    min_pooled_df: int = MIN_POOLED_DF,
 ) -> pd.DataFrame:
-    """Compute baseline mean, sample std (ddof=1), and z-scores without test leakage."""
+    """Compute baseline mean, floored baseline std, and z-scores without test leakage.
+
+    `pool_cols` names the columns that define a pool (e.g. ["crop"]); [] pools all
+    rows of `df`. None disables the floor (own std only; kept for comparison tests).
+    """
+    district_col = group_cols[0]
+    pool_cache: dict[tuple, tuple[float, int]] = {}
+
+    def _pool(key_dict: dict, ref_years: list[int]) -> tuple[float, int]:
+        pkey = tuple(key_dict[c] for c in pool_cols) + (tuple(ref_years),)
+        if pkey not in pool_cache:
+            sub = df
+            for c in pool_cols:
+                sub = sub[sub[c] == key_dict[c]]
+            pool_cache[pkey] = pooled_spread(sub, district_col, value_col, ref_years, eligible_col, relative_pool)
+        return pool_cache[pkey]
+
     rows: list[dict] = []
     for keys, grp in df.groupby(group_cols, sort=True):
         key_tuple = keys if isinstance(keys, tuple) else (keys,)
@@ -70,13 +142,28 @@ def compute_group_anomalies(
 
             n_ref = int(len(ref_vals))
             mean_val = float(np.mean(ref_vals)) if n_ref >= 1 else np.nan
-            std_val = float(np.std(ref_vals, ddof=1)) if n_ref >= min_obs else np.nan
+            own_std = float(np.std(ref_vals, ddof=1)) if n_ref >= min_obs else np.nan
+
+            pooled_std, pooled_df, source = np.nan, 0, "own"
+            std_val = own_std
+            pool_too_thin = False
+            if pool_cols is not None and n_ref >= min_obs:
+                spread, pooled_df = _pool(key_dict, ref_years)
+                if pooled_df < min_pooled_df or not np.isfinite(spread):
+                    pool_too_thin = True
+                else:
+                    pooled_std = spread * abs(mean_val) if relative_pool else spread
+                    if not np.isfinite(own_std) or pooled_std > own_std:
+                        std_val, source = pooled_std, "pooled_floor"
 
             if not is_elig:
                 status = "ineligible_observation"
                 z_val = np.nan
             elif n_ref < min_obs:
                 status = "insufficient_history"
+                z_val = np.nan
+            elif pool_too_thin:
+                status = "insufficient_pooled_history"
                 z_val = np.nan
             elif not np.isfinite(std_val) or std_val <= 0.0:
                 status = "zero_baseline_std"
@@ -97,25 +184,22 @@ def compute_group_anomalies(
                 "actual_value": actual,
                 "baseline_mean": mean_val,
                 "baseline_std": std_val,
+                "own_baseline_std": own_std,
+                "pooled_baseline_std": pooled_std,
+                "pooled_df": int(pooled_df),
+                "baseline_std_source": source if np.isfinite(std_val) and status not in ("insufficient_history", "insufficient_pooled_history") else "none",
                 "anomaly_z": z_val,
                 "anomaly_status": status,
             })
     return pd.DataFrame(rows)
 
 
-def build_v7_anomalies(
-    crop_long_path: Path = CROP_LONG_PATH,
-    weather_cols: list[str] | None = None,
-    out_dir: Path = OUT_DIR,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Generate zero-test-leakage weather and yield anomaly CSVs for v7."""
-    if weather_cols is None:
-        cfg = json.loads(V6_CONFIG_PATH.read_text(encoding="utf-8"))
-        weather_cols = list(cfg["weather_feature_columns"])
+def compute_v7_anomalies(cl: pd.DataFrame, weather_cols: list[str]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Weather and yield anomalies from a crop-long frame (the one v7 definition).
 
-    cl = pd.read_csv(crop_long_path)
-    out_dir.mkdir(parents=True, exist_ok=True)
-
+    Used by `build_v7_anomalies` and by `verify_v7.py`'s mutation test, so the
+    verifier always checks exactly the method that produced the data.
+    """
     # 1. Deduplicate weather to 1 row per (district_code, year) after verifying crop-row invariance
     wx_dedup = cl[["district_code", "district_name", "year", *weather_cols]].drop_duplicates()
     assert len(wx_dedup) == 65, f"Expected 65 unique district-years for weather, got {len(wx_dedup)}"
@@ -123,7 +207,8 @@ def build_v7_anomalies(
     wx_frames: list[pd.DataFrame] = []
     for col in weather_cols:
         window, indicator = col.split("__", 1)
-        part = compute_group_anomalies(wx_dedup, ["district_code", "district_name"], col)
+        # Pool: all districts for this feature (absolute deviations).
+        part = compute_group_anomalies(wx_dedup, ["district_code", "district_name"], col, pool_cols=[])
         part["weather_feature"] = col
         part["window"] = window
         part["indicator"] = indicator
@@ -139,12 +224,31 @@ def build_v7_anomalies(
         & (~inc["flag_nan_filled_with_zero"].fillna(False).astype(bool))
         & (~inc["flag_positive_area_zero_production"].fillna(False).astype(bool))
     )
+    # Pool: all districts growing the same crop (relative deviations, i.e. a pooled CV).
     yd_out = compute_group_anomalies(
         inc,
         ["district_code", "district_name", "crop"],
         "yield_kg_per_ha",
         eligible_col="eligible_for_baseline",
+        pool_cols=["crop"],
+        relative_pool=True,
     ).rename(columns={"anomaly_z": "yield_anomaly_zscore"})
+    return wx_out, yd_out
+
+
+def build_v7_anomalies(
+    crop_long_path: Path = CROP_LONG_PATH,
+    weather_cols: list[str] | None = None,
+    out_dir: Path = OUT_DIR,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Generate zero-test-leakage weather and yield anomaly CSVs for v7."""
+    if weather_cols is None:
+        cfg = json.loads(V6_CONFIG_PATH.read_text(encoding="utf-8"))
+        weather_cols = list(cfg["weather_feature_columns"])
+
+    cl = pd.read_csv(crop_long_path)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    wx_out, yd_out = compute_v7_anomalies(cl, weather_cols)
 
     # 3. Built-in leakage assertions before saving
     for frame in (wx_out, yd_out):

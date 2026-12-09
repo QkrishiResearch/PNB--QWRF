@@ -7,7 +7,7 @@
 ## 1. What these results can and cannot show
 
 - **Data:** v7 synthetic crop-loan dataset, 10,004 training accounts (2015–2017) and 996 test accounts (2018–2019), no customer overlap. v7 anomalies use leave-one-year-out within 2015–2017 for training rows and prior years only for 2018–2019, so no test-year information enters any training feature (`verify_v7.py` mutation test).
-- **Labels are generated from the same inputs the models see.** In v7, 98.0% of the label score's variance comes from the generator's signal (noise SD 0.25). Good scores therefore show the pipeline can recover the generator's rule. They are not evidence about real borrowers, and they do not show that weather causes loan stress.
+- **Labels are generated from the same inputs the models see.** In v7, 96.5% of the label score's variance comes from the generator's signal (noise SD 0.25). Good scores therefore show the pipeline can recover the generator's rule. They are not evidence about real borrowers, and they do not show that weather causes loan stress.
 - **Controls:** the majority-prior and shuffled-label models sit at chance. That rules out trivial pipeline errors; it does not by itself prove the absence of leakage. Leakage protection comes from the v7 anomaly protocol and the feature exclusion rules.
 
 ## 2. Protocol
@@ -19,71 +19,71 @@
 
 ## 3. Five-class track (Standard, SMA 0, SMA 1, SMA 2, NPA)
 
-Selected by CV: **RandomForest on feature_engineering_v2** (CV log-loss 1.5831; test log-loss 1.4586, stress ROC-AUC 0.7407).
+Selected by CV: **XGBoost on feature_engineering_v1** (CV log-loss 1.4909; test log-loss 1.3553, stress ROC-AUC 0.8502).
 
-Rank agreement between CV and test log-loss across the 12 tuned models: Spearman 0.18. With only three training years, CV estimates are noisy and can rank models differently from the test set. The selected model is kept because choosing by test would reintroduce test-set selection; treat the choice as provisional.
+Rank agreement between CV and test log-loss across the 12 tuned models: Spearman 0.43. With only three training years, CV estimates are noisy and can rank models differently from the test set. The selected model is kept because choosing by test would reintroduce test-set selection; treat the choice as provisional.
 
 | FE | Model | CV log-loss (train) | Test log-loss | Test acc | Macro-F1 | QWK | Stress ROC-AUC | Stress Brier | Merged 3-class acc |
 |---|---|---|---|---|---|---|---|---|---|
-| feature_engineering_v1 | XGBoost | 1.6006 | 1.4343 | 0.3343 | 0.2986 | 0.5047 | 0.7736 | 0.1734 | 0.6064 |
-| feature_engineering_v1 | CatBoost | 1.6350 | 1.3966 | 0.3494 | 0.3082 | 0.5331 | 0.8102 | 0.1656 | 0.6124 |
-| feature_engineering_v1 | RandomForest | 1.7102 | 1.4496 | 0.3554 | 0.2917 | 0.3893 | 0.8134 | 0.1843 | 0.6135 |
-| feature_engineering_v1 | LogisticRegression | 1.8240 | 1.4854 | 0.3404 | 0.2778 | 0.3397 | 0.7489 | 0.1906 | 0.5743 |
-| feature_engineering_v1 | HistGBR | 1.8266 | 1.5099 | 0.3263 | 0.3140 | 0.5367 | 0.8218 | 0.1577 | 0.6114 |
-| feature_engineering_v1 | OrdinalCascade | 1.8485 | 1.4819 | 0.3444 | 0.2886 | 0.3457 | 0.7419 | 0.1910 | 0.5713 |
-| feature_engineering_v2 | RandomForest (selected by CV) | 1.5831 | 1.4586 | 0.3554 | 0.2843 | 0.4353 | 0.7407 | 0.1914 | 0.6135 |
-| feature_engineering_v2 | XGBoost | 1.7542 | 1.4226 | 0.3293 | 0.2821 | 0.3422 | 0.8192 | 0.1676 | 0.6074 |
-| feature_engineering_v2 | CatBoost | 1.8273 | 1.3318 | 0.3986 | 0.3602 | 0.5371 | 0.8502 | 0.1550 | 0.6355 |
-| feature_engineering_v2 | LogisticRegression | 1.9701 | 1.5089 | 0.3273 | 0.2726 | 0.3338 | 0.7014 | 0.2021 | 0.5863 |
-| feature_engineering_v2 | OrdinalCascade | 2.0088 | 1.5089 | 0.3273 | 0.2897 | 0.3226 | 0.6988 | 0.2030 | 0.5914 |
-| feature_engineering_v2 | HistGBR | 2.0799 | 1.3634 | 0.3815 | 0.3463 | 0.5655 | 0.8759 | 0.1425 | 0.6506 |
+| feature_engineering_v1 | XGBoost (selected by CV) | 1.4909 | 1.3553 | 0.4207 | 0.3339 | 0.5350 | 0.8502 | 0.1520 | 0.6365 |
+| feature_engineering_v1 | CatBoost | 1.5072 | 1.2290 | 0.4518 | 0.3886 | 0.6405 | 0.8822 | 0.1349 | 0.6677 |
+| feature_engineering_v1 | RandomForest | 1.5194 | 1.3189 | 0.4408 | 0.3433 | 0.5620 | 0.8857 | 0.1572 | 0.6556 |
+| feature_engineering_v1 | HistGBR | 1.5696 | 1.3458 | 0.4337 | 0.3665 | 0.6153 | 0.8692 | 0.1446 | 0.6285 |
+| feature_engineering_v1 | LogisticRegression | 1.5826 | 1.3762 | 0.3865 | 0.3039 | 0.5587 | 0.8515 | 0.1720 | 0.6305 |
+| feature_engineering_v1 | OrdinalCascade | 1.5883 | 1.3896 | 0.3916 | 0.3331 | 0.5858 | 0.8421 | 0.1760 | 0.6255 |
+| feature_engineering_v2 | XGBoost | 1.5096 | 1.3149 | 0.4287 | 0.3606 | 0.5925 | 0.8620 | 0.1449 | 0.6697 |
+| feature_engineering_v2 | RandomForest | 1.5307 | 1.3228 | 0.4277 | 0.3470 | 0.5674 | 0.8530 | 0.1552 | 0.6315 |
+| feature_engineering_v2 | CatBoost | 1.5600 | 1.2741 | 0.4327 | 0.3670 | 0.6172 | 0.8605 | 0.1464 | 0.6566 |
+| feature_engineering_v2 | HistGBR | 1.6464 | 1.3005 | 0.4418 | 0.3799 | 0.6246 | 0.8789 | 0.1378 | 0.6667 |
+| feature_engineering_v2 | LogisticRegression | 1.8252 | 1.3537 | 0.3906 | 0.3029 | 0.5520 | 0.8397 | 0.1683 | 0.6094 |
+| feature_engineering_v2 | OrdinalCascade | 1.9271 | 1.3636 | 0.3956 | 0.3212 | 0.5744 | 0.8357 | 0.1701 | 0.6155 |
 | feature_engineering_v1 | MajorityPrior | — | 1.5789 | 0.2992 | 0.0921 | 0.0000 | 0.5000 | 0.2181 | 0.5402 |
-| feature_engineering_v1 | ShuffledControl_HGB | — | 1.5860 | 0.2992 | 0.0921 | 0.0000 | 0.4938 | 0.2190 | 0.5402 |
+| feature_engineering_v1 | ShuffledControl_HGB | — | 1.5852 | 0.2992 | 0.0921 | 0.0000 | 0.4691 | 0.2187 | 0.5402 |
 | feature_engineering_v2 | MajorityPrior | — | 1.5789 | 0.2992 | 0.0921 | 0.0000 | 0.5000 | 0.2181 | 0.5402 |
-| feature_engineering_v2 | ShuffledControl_HGB | — | 1.5814 | 0.2992 | 0.0922 | 0.0001 | 0.4719 | 0.2187 | 0.5402 |
+| feature_engineering_v2 | ShuffledControl_HGB | — | 1.5801 | 0.2982 | 0.0919 | -0.0007 | 0.5243 | 0.2178 | 0.5402 |
 
 Confusion matrix of the selected model (test):
 
 | true_class | pred_Standard | pred_SMA 0 | pred_SMA 1 | pred_SMA 2 | pred_NPA | row_total | recall |
 |---|---|---|---|---|---|---|---|
-| Standard | 182 | 37 | 74 | 4 | 1 | 298 | 0.6107 |
-| SMA 0 | 62 | 15 | 71 | 12 | 38 | 198 | 0.0758 |
-| SMA 1 | 39 | 10 | 69 | 9 | 53 | 180 | 0.3833 |
-| SMA 2 | 36 | 11 | 57 | 3 | 53 | 160 | 0.0188 |
-| NPA | 36 | 6 | 27 | 6 | 85 | 160 | 0.5312 |
+| Standard | 248 | 20 | 24 | 3 | 3 | 298 | 0.8322 |
+| SMA 0 | 117 | 19 | 43 | 5 | 14 | 198 | 0.0960 |
+| SMA 1 | 65 | 22 | 52 | 8 | 33 | 180 | 0.2889 |
+| SMA 2 | 50 | 14 | 36 | 12 | 48 | 160 | 0.0750 |
+| NPA | 29 | 10 | 23 | 10 | 88 | 160 | 0.5500 |
 
 ## 4. Three-class track (Standard, SMA, NPA)
 
-Selected by CV: **XGBoost on feature_engineering_v1** (CV log-loss 0.9190; test log-loss 0.8402, NPA ROC-AUC 0.7864).
+Selected by CV: **XGBoost on feature_engineering_v1** (CV log-loss 0.8403; test log-loss 0.7721, NPA ROC-AUC 0.8769).
 
-Rank agreement between CV and test log-loss across the 12 tuned models: Spearman 0.20. With only three training years, CV estimates are noisy and can rank models differently from the test set. The selected model is kept because choosing by test would reintroduce test-set selection; treat the choice as provisional.
+Rank agreement between CV and test log-loss across the 12 tuned models: Spearman 0.57. With only three training years, CV estimates are noisy and can rank models differently from the test set. The selected model is kept because choosing by test would reintroduce test-set selection; treat the choice as provisional.
 
 | FE | Model | CV log-loss (train) | Test log-loss | Test acc | Macro-F1 | QWK | NPA ROC-AUC | NPA F1 |
 |---|---|---|---|---|---|---|---|---|
-| feature_engineering_v1 | XGBoost (selected by CV) | 0.9190 | 0.8402 | 0.6094 | 0.4864 | 0.3531 | 0.7864 | 0.3860 |
-| feature_engineering_v1 | CatBoost | 0.9440 | 0.8536 | 0.6285 | 0.5165 | 0.3894 | 0.8019 | 0.4123 |
-| feature_engineering_v1 | HistGBR | 1.0341 | 0.9307 | 0.6124 | 0.5238 | 0.4224 | 0.8070 | 0.4111 |
-| feature_engineering_v1 | RandomForest | 1.0475 | 0.8974 | 0.6135 | 0.3900 | 0.2769 | 0.7721 | 0.0000 |
-| feature_engineering_v1 | OrdinalCascade | 1.1485 | 0.9091 | 0.5713 | 0.3323 | 0.1543 | 0.7853 | 0.0364 |
-| feature_engineering_v1 | LogisticRegression | 1.1604 | 0.9057 | 0.5663 | 0.3522 | 0.1703 | 0.7764 | 0.0690 |
-| feature_engineering_v2 | RandomForest | 0.9517 | 0.8398 | 0.6365 | 0.4255 | 0.3301 | 0.7957 | 0.0123 |
-| feature_engineering_v2 | XGBoost | 1.0782 | 0.8291 | 0.6386 | 0.4863 | 0.3596 | 0.8371 | 0.2604 |
-| feature_engineering_v2 | CatBoost | 1.1049 | 0.8057 | 0.6285 | 0.4518 | 0.3362 | 0.8430 | 0.1395 |
-| feature_engineering_v2 | HistGBR | 1.2335 | 0.7972 | 0.6406 | 0.5500 | 0.4673 | 0.8539 | 0.3519 |
-| feature_engineering_v2 | OrdinalCascade | 1.2609 | 0.9119 | 0.5914 | 0.4409 | 0.2697 | 0.7703 | 0.3289 |
-| feature_engineering_v2 | LogisticRegression | 1.3304 | 0.9072 | 0.5974 | 0.4639 | 0.2829 | 0.7666 | 0.3457 |
+| feature_engineering_v1 | XGBoost (selected by CV) | 0.8403 | 0.7721 | 0.6536 | 0.5937 | 0.5335 | 0.8769 | 0.4419 |
+| feature_engineering_v1 | CatBoost | 0.8799 | 0.7104 | 0.6707 | 0.6091 | 0.5696 | 0.8868 | 0.4270 |
+| feature_engineering_v1 | HistGBR | 0.8905 | 0.7758 | 0.6335 | 0.5979 | 0.5346 | 0.8828 | 0.5053 |
+| feature_engineering_v1 | RandomForest | 0.9271 | 0.7936 | 0.6155 | 0.4184 | 0.3501 | 0.8775 | 0.0000 |
+| feature_engineering_v1 | OrdinalCascade | 0.9419 | 0.7741 | 0.6255 | 0.5636 | 0.4770 | 0.8824 | 0.5570 |
+| feature_engineering_v1 | LogisticRegression | 0.9749 | 0.7827 | 0.6255 | 0.5629 | 0.4438 | 0.8820 | 0.5508 |
+| feature_engineering_v2 | XGBoost | 0.8760 | 0.7570 | 0.6687 | 0.6302 | 0.5832 | 0.8791 | 0.5348 |
+| feature_engineering_v2 | CatBoost | 0.8925 | 0.7328 | 0.6556 | 0.5948 | 0.5683 | 0.8818 | 0.3985 |
+| feature_engineering_v2 | RandomForest | 0.9151 | 0.7855 | 0.6094 | 0.4206 | 0.3653 | 0.8882 | 0.0000 |
+| feature_engineering_v2 | HistGBR | 0.9544 | 0.7465 | 0.6476 | 0.6229 | 0.5970 | 0.8949 | 0.5356 |
+| feature_engineering_v2 | OrdinalCascade | 1.1114 | 0.7865 | 0.6155 | 0.5826 | 0.5192 | 0.8590 | 0.5492 |
+| feature_engineering_v2 | LogisticRegression | 1.1471 | 0.7916 | 0.6124 | 0.5814 | 0.5056 | 0.8596 | 0.5423 |
 | feature_engineering_v1 | MajorityPrior | — | 0.9875 | 0.5402 | 0.2338 | 0.0000 | 0.5000 | 0.0000 |
-| feature_engineering_v1 | ShuffledControl_HGB | — | 0.9933 | 0.5402 | 0.2338 | 0.0000 | 0.3971 | 0.0000 |
+| feature_engineering_v1 | ShuffledControl_HGB | — | 0.9871 | 0.5402 | 0.2338 | 0.0000 | 0.6079 | 0.0000 |
 | feature_engineering_v2 | MajorityPrior | — | 0.9875 | 0.5402 | 0.2338 | 0.0000 | 0.5000 | 0.0000 |
-| feature_engineering_v2 | ShuffledControl_HGB | — | 0.9907 | 0.5402 | 0.2338 | 0.0000 | 0.4342 | 0.0000 |
+| feature_engineering_v2 | ShuffledControl_HGB | — | 0.9866 | 0.5402 | 0.2338 | 0.0000 | 0.6269 | 0.0000 |
 
 Confusion matrix of the selected model (test):
 
 | true_class | pred_Standard | pred_SMA | pred_NPA | row_total | recall |
 |---|---|---|---|---|---|
-| Standard | 69 | 229 | 0 | 298 | 0.2315 |
-| SMA | 20 | 494 | 24 | 538 | 0.9182 |
-| NPA | 2 | 114 | 44 | 160 | 0.2750 |
+| Standard | 167 | 131 | 0 | 298 | 0.5604 |
+| SMA | 65 | 425 | 48 | 538 | 0.7900 |
+| NPA | 4 | 97 | 59 | 160 | 0.3688 |
 
 ## 5. Stress-probability calibration (five-class selected model)
 
@@ -91,16 +91,16 @@ Confusion matrix of the selected model (test):
 
 | bin | n_loans | min_pred_p | max_pred_p | mean_pred_p_stress | observed_stress_rate | abs_cal_error |
 |---|---|---|---|---|---|---|
-| (0.0852, 0.193] | 100 | 0.0862 | 0.1914 | 0.1486 | 0.0000 | 0.1486 |
-| (0.193, 0.234] | 100 | 0.1937 | 0.2338 | 0.2152 | 0.0300 | 0.1852 |
-| (0.234, 0.28] | 99 | 0.2338 | 0.2797 | 0.2560 | 0.3939 | 0.1380 |
-| (0.28, 0.31] | 100 | 0.2800 | 0.3101 | 0.2960 | 0.3400 | 0.0440 |
-| (0.31, 0.369] | 99 | 0.3111 | 0.3690 | 0.3412 | 0.0808 | 0.2604 |
-| (0.369, 0.41] | 100 | 0.3696 | 0.4097 | 0.3928 | 0.3600 | 0.0328 |
-| (0.41, 0.439] | 99 | 0.4099 | 0.4389 | 0.4248 | 0.3737 | 0.0511 |
-| (0.439, 0.468] | 100 | 0.4395 | 0.4676 | 0.4516 | 0.4400 | 0.0116 |
-| (0.468, 0.486] | 99 | 0.4679 | 0.4864 | 0.4772 | 0.4646 | 0.0126 |
-| (0.486, 0.537] | 100 | 0.4864 | 0.5367 | 0.5059 | 0.7300 | 0.2241 |
+| (0.015799999999999998, 0.0507] | 100 | 0.0168 | 0.0506 | 0.0376 | 0.0000 | 0.0376 |
+| (0.0507, 0.0724] | 100 | 0.0507 | 0.0724 | 0.0609 | 0.0000 | 0.0609 |
+| (0.0724, 0.118] | 99 | 0.0734 | 0.1177 | 0.0930 | 0.0505 | 0.0425 |
+| (0.118, 0.157] | 100 | 0.1189 | 0.1572 | 0.1363 | 0.1600 | 0.0237 |
+| (0.157, 0.215] | 99 | 0.1576 | 0.2150 | 0.1856 | 0.2323 | 0.0467 |
+| (0.215, 0.292] | 100 | 0.2154 | 0.2919 | 0.2525 | 0.4300 | 0.1775 |
+| (0.292, 0.362] | 99 | 0.2921 | 0.3610 | 0.3241 | 0.3232 | 0.0008 |
+| (0.362, 0.469] | 100 | 0.3620 | 0.4689 | 0.4063 | 0.5700 | 0.1637 |
+| (0.469, 0.759] | 99 | 0.4691 | 0.7586 | 0.5946 | 0.6263 | 0.0317 |
+| (0.759, 0.93] | 100 | 0.7587 | 0.9302 | 0.8382 | 0.8200 | 0.0182 |
 
 ## 6. Permutation importance (five-class selected model, test set)
 
@@ -108,13 +108,13 @@ Computed after selection, for description only; not used to choose features or m
 
 | Feature | Δ log-loss | SD |
 |---|---|---|
-| yield_anomaly_zscore | 0.0645 | 0.0039 |
-| crop | 0.0323 | 0.0019 |
-| crop_win_rain_z | 0.0163 | 0.0030 |
-| ne_heat_idx | 0.0153 | 0.0057 |
-| dry_spell_kharif | 0.0134 | 0.0014 |
-| crop_win_tmax_z | 0.0130 | 0.0038 |
-| ins_active | 0.0078 | 0.0009 |
+| yield_anomaly_zscore | 0.4079 | 0.0237 |
+| rate of interest | 0.0386 | 0.0055 |
+| crop | 0.0345 | 0.0039 |
+| insured | 0.0323 | 0.0047 |
+| wx_kharif__longest_dry_z | 0.0297 | 0.0032 |
+| wx_kharif__tmin_mean_z | 0.0261 | 0.0035 |
+| wx_annual_crop__tmax_mean_z | 0.0162 | 0.0010 |
 
 ## 7. Group-level stress probability for downstream use
 
