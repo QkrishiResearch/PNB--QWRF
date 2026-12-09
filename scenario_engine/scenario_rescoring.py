@@ -17,12 +17,16 @@ Method.
   * A binary stress model, P(SMA 2 or NPA), is fitted on the v7 training years with the
     same features and tuned XGBoost settings as M6, plus monotonic constraints with those
     signs. An unconstrained twin is fitted for comparison.
-  * A scenario sets each stressed dimension to "at least this bad": max(observed, target)
-    for a positive target, min(observed, target) for a negative one. It never makes an
-    account's observed weather milder, and a missing observation stays missing.
-  * p_s = clip(p_M6 + q(scenario) - q(observed), 0, 1), where q is the constrained model.
-    The baseline scenario therefore reproduces M6's p exactly, and the scenario's effect
-    can only follow the documented directions.
+  * A scenario sets each dimension it names to "at least this extreme in the scenario's own
+    direction": max(observed, target) for a positive target, min(observed, target) for a
+    negative one; a missing observation stays missing. This is not always "more stressful":
+    the flood scenario raises total kharif rain, which the generator treats as relieving
+    rain-limited crops, so flood can lower p for some accounts (as it does in the generator).
+  * p_s = sigmoid(logit(p_M6) + logit(q(scenario)) - logit(q(observed))), where q is the
+    constrained model: the scenario's change is applied as a log-odds shift, so it is
+    proportionate to each account's own M6 risk and stays inside (0, 1) even though the
+    two models are calibrated differently. The baseline scenario reproduces M6's p, and
+    the change can only follow the documented directions.
   * Weather-to-yield link: none by default, matching the generator (yield anomaly is an
     independent input there). `--yield-link-z` sets the yield anomaly to at most that
     value in stressed scenarios, as an explicit, documented assumption.
@@ -48,7 +52,7 @@ TRAIN1 = ROOT / "asset_class_forecast" / "train1"
 if str(TRAIN1) not in sys.path:
     sys.path.insert(0, str(TRAIN1))
 
-from train_benchmark import PREDICTION_LINK_COLUMNS, _prep_tree_cats, load_fe_bundle  # noqa: E402
+from fe_data import PREDICTION_LINK_COLUMNS, _prep_tree_cats, load_fe_bundle  # noqa: E402  (no model imports)
 
 OUT_DIR = Path(__file__).resolve().parent
 GENERATOR_CONFIG = ROOT / "asset_class_forecast" / "v6_dataset" / "synthetic_training_config_v6.json"
@@ -143,7 +147,11 @@ def cv_log_loss(feats, signs, X, y, groups) -> float:
 # --- Scenarios -------------------------------------------------------------------------------
 
 def apply_scenario(X: pd.DataFrame, scenario: pd.Series, yield_link_z: float | None = None) -> pd.DataFrame:
-    """Set every stressed dimension to at least the scenario target; never milder than observed."""
+    """Push each named dimension to at least the scenario target in the target's direction.
+
+    Values already beyond the target are kept; missing values stay missing. This follows
+    the scenario's direction, which is not always the stress direction (flood raises rain).
+    """
     out = X.copy()
     stressed = False
     for dim, feat in DIM_FEATURE.items():
@@ -160,6 +168,18 @@ def apply_scenario(X: pd.DataFrame, scenario: pd.Series, yield_link_z: float | N
         col = out[YIELD_FEATURE]
         out[YIELD_FEATURE] = col.clip(upper=yield_link_z).where(col.notna())
     return out
+
+
+def _logit(x: np.ndarray) -> np.ndarray:
+    x = np.clip(np.asarray(x, dtype=float), 1e-9, 1 - 1e-9)
+    return np.log(x / (1 - x))
+
+
+def logit_shift(p_base: np.ndarray, q_obs: np.ndarray, q_scen: np.ndarray) -> np.ndarray:
+    """p_base moved by the scenario's log-odds change in q (exactly p_base when q_scen == q_obs)."""
+    shift = _logit(q_scen) - _logit(q_obs)
+    out = 1.0 / (1.0 + np.exp(-(_logit(p_base) + shift)))
+    return np.where(np.abs(shift) == 0.0, p_base, out)
 
 
 def check_crop_coverage(crops: pd.Series, config_path: Path = GENERATOR_CONFIG) -> None:
@@ -224,15 +244,15 @@ def run(out_dir: Path = OUT_DIR, yield_link_z: float | None = None) -> dict:
     p_weighted = np.zeros(len(raw))
     for sid, row in scen.iterrows():
         Xs = apply_scenario(X_te, row, yield_link_z)
-        dq = constrained.predict_proba(Xs)[:, 1] - q_obs
-        p_s = np.clip(p_m6 + dq, 0.0, 1.0)
+        p_s = logit_shift(p_m6, q_obs, constrained.predict_proba(Xs)[:, 1])
         account[f"p_s__{sid}"] = p_s
         p_weighted += float(weights[sid]) * p_s
         raw_s = apply_scenario(raw, row)  # generator check uses weather only (no yield link)
         dg = generator_stress(raw_s, raw["crop"]) - g_obs
         moved = np.abs(dg) > 1e-9
         if m6_model is not None:
-            dp_m6 = m6_p(m6_model, Xs) - p_m6_model
+            # Weather only, like the generator check: the optional yield link is not applied here.
+            dp_m6 = m6_p(m6_model, apply_scenario(X_te, row)) - p_m6_model
             m6_check.append({"scenario_id": sid, "mean_dp_m6_direct": float(dp_m6.mean()),
                              "share_down_m6_direct": float((dp_m6 < -1e-9).mean()),
                              "direction_agreement_m6_direct": _agreement(dp_m6, dg, moved),
@@ -275,8 +295,9 @@ def run(out_dir: Path = OUT_DIR, yield_link_z: float | None = None) -> dict:
     if m6_check:
         pd.DataFrame(m6_check).round(6).to_csv(out / M6_CHECK_FILE, index=False)
     else:
-        print(f"Note: {M6_MODEL.name} not available or not matching the committed predictions; "
-              f"{M6_CHECK_FILE} left unchanged.")
+        state = "left unchanged" if (out / M6_CHECK_FILE).exists() else "not written in this folder"
+        print(f"Note: {M6_MODEL.name} not available, incompatible or not matching the committed "
+              f"predictions; {M6_CHECK_FILE} {state}.")
     account.round(6).to_csv(out / "scenario_stress_by_account_c5_v1.csv", index=False)
     groups.round(6).to_csv(out / "scenario_stress_by_group_c5_v1.csv", index=False)
     summary_df = pd.DataFrame(summary).round(6)
@@ -299,8 +320,13 @@ def load_verified_m6(X_te: pd.DataFrame, p_m6: np.ndarray):
         return None
     import joblib
 
-    model = joblib.load(M6_MODEL)
-    if not np.allclose(m6_p(model, X_te), p_m6, atol=1e-6):
+    try:
+        model = joblib.load(M6_MODEL)
+        p = m6_p(model, X_te)
+    except Exception as exc:  # stale or incompatible file (other features, 3-class, versions)
+        print(f"Note: ignoring {M6_MODEL.name}: {type(exc).__name__}: {exc}")
+        return None
+    if p.shape != p_m6.shape or not np.allclose(p, p_m6, atol=1e-6):
         return None
     return model
 

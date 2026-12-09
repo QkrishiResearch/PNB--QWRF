@@ -53,9 +53,9 @@ Turns a C2 weather scenario into a scenario-adjusted stress probability `p_s` pe
 
 | Scenario | M6 re-scored directly: wrong direction | C5: wrong direction | C5: share of accounts up / down | C5: mean change in p |
 |---|---|---|---|---|
-| Dry kharif | 64% | **0%** | 57% / 0% | +0.5 pt |
-| Heat stress | 38% | **0%** | 32% / 0% | +0.2 pt |
-| Dry + heat | 76% | **0%** | 67% / 0% | +0.8 pt |
+| Dry kharif | 64% | **0%** | 57% / 0% | +0.8 pt |
+| Heat stress | 38% | **0%** | 32% / 0% | +0.3 pt |
+| Dry + heat | 76% | **0%** | 67% / 0% | +1.1 pt |
 | Heavy rain / flood | 27% | 16% | 38% / 31% | +0.1 pt |
 
 Flood moves both ways in the generator as well: more total rain lowers stress for rain-limited crops, and extreme rain raises it for others.
@@ -68,14 +68,14 @@ Flood moves both ways in the generator as well: more total rain lowers stress fo
   
   These are assumptions built into the synthetic data, not proven agronomic effects.
 - **A binary stress model** P(SMA 2 or NPA) is fitted on the v7 training years. It uses M6's features and M6's CV-selected XGBoost settings, plus monotonic constraints with those signs.
-- **Scenario application:** a scenario sets each stressed dimension to "at least this bad". The value never becomes milder than the account's observed weather, and a missing value stays missing.
-- **`p_s = clip(p_M6 + q(scenario) − q(observed), 0, 1)`**, where `q` is the constrained model. The baseline (and cyclone) scenarios reproduce M6's `p` exactly. Because R5's score is non-decreasing in `p`, no dry, heat or compound scenario can lower an account's R5 score.
+- **Scenario application:** a scenario pushes each dimension it names to at least its target, *in the target's direction*. Values already beyond the target are kept, and a missing value stays missing. That direction is not always more stressful: the flood scenario raises total kharif rain, which the generator treats as relief for rain-limited crops, so flood can lower `p` for some accounts, as it does in the generator.
+- **`p_s = sigmoid(logit(p_M6) + logit(q(scenario)) − logit(q(observed)))`**, where `q` is the constrained model. The scenario's change is applied as a log-odds shift, so it is proportionate to each account's own M6 risk and stays inside (0, 1), even though the two models are calibrated differently. The baseline (and cyclone) scenarios reproduce M6's `p` exactly. Because R5's score is non-decreasing in `p`, no dry, heat or compound scenario can lower an account's R5 score.
 - **Weather-to-yield link: none by default.** This matches the generator, where the yield anomaly is an independent input. `--yield-link-z` sets the yield anomaly to at most that value in stressed scenarios, as an explicit assumption.
   - With `−1.28` (a 10th-percentile shortfall), every stress scenario adds about **+22 points**, and dry, heat and flood become indistinguishable, because yield dominates the stress model.
   - Turning it on is a decision for the project owner and PNB.
 
 **Limits:**
-- **The effects are small.** The model can only learn weather from 13 districts × 3 training years, so scenario changes are under 1 point on average.
+- **The effects are small.** The model can only learn weather from 13 districts × 3 training years, so scenario changes are about 1 point or less on average.
 - **The constraints cost some fit:**
 
   | | Constrained | Unconstrained |
@@ -112,7 +112,7 @@ Flood moves both ways in the generator as well: more total rain lowers stress fo
 - `insurance_scenarios_c3_v1.csv`
 - `insurance_coverage_groups_c3_v1.csv`
 - `scenario_set_v1.csv`
-- `scenario_stress_by_account_c5_v1.csv`, `scenario_stress_by_group_c5_v1.csv`, `scenario_stress_summary_c5_v1.csv`, `scenario_stress_model_c5_v1.json` (C5)
+- `scenario_stress_by_account_c5_v1.csv`, `scenario_stress_by_group_c5_v1.csv`, `scenario_stress_summary_c5_v1.csv`, `scenario_stress_m6_direct_check_c5_v1.csv`, `scenario_stress_model_c5_v1.json` (C5)
 
 ## Run (from the repository root)
 

@@ -101,7 +101,30 @@ def test_committed_weighted_view_and_no_identifiers(committed):
     assert not forbidden & set(acc.columns)
 
 
+def test_pipeline_invariants_on_a_fresh_run(tmp_path):
+    """Invariants that must hold for any valid input data (CLAUDE.md 6.2), on a fresh run."""
+    res = c5.run(out_dir=tmp_path)
+    acc, summ = res["account"], res["summary"].set_index("scenario_id")
+    np.testing.assert_allclose(acc["p_s__C2_BASELINE"], acc["p_m6"], atol=1e-12)
+    for sid in STRESS:
+        assert (acc[f"p_s__{sid}"] >= acc["p_m6"] - 1e-12).all(), sid
+        assert summ.loc[sid, "wrong_direction_c5"] == 0.0
+    assert acc.filter(like="p_s__").apply(lambda c: c.between(0, 1)).all().all()
+    weighted = sum(summ.loc[sid, "weight"] * acc[f"p_s__{sid}"] for sid in summ.index)
+    np.testing.assert_allclose(acc["p_s__weighted"], weighted, atol=1e-5)  # summary weights are rounded to 6 dp
+
+
 def test_pipeline_reproduces_committed_outputs(tmp_path):
+    """Deliberate fixed-dataset-version check: the committed v1 outputs (v7 data, #72 FE v1).
+
+    Exact only with the xgboost version that produced them (recorded in the model JSON);
+    with any other version the invariant test above still runs.
+    """
+    import xgboost
+
+    recorded = json.loads((OUT / "scenario_stress_model_c5_v1.json").read_text())["xgboost_version"]
+    if xgboost.__version__ != recorded:
+        pytest.skip(f"committed outputs were generated with xgboost {recorded}, found {xgboost.__version__}")
     res = c5.run(out_dir=tmp_path)
     for name in ("scenario_stress_by_account_c5_v1.csv", "scenario_stress_by_group_c5_v1.csv"):
         pd.testing.assert_frame_equal(pd.read_csv(tmp_path / name), pd.read_csv(OUT / name))
@@ -133,9 +156,30 @@ def test_matrix_order_and_crop_coverage_are_checked():
 
 
 def test_unverified_m6_model_is_not_used(monkeypatch, tmp_path):
-    X_tr, X_te, *_ = c5.load_matrices()
+    import joblib
+    from sklearn.dummy import DummyClassifier
+
+    X_tr, X_te, y_tr, *_ = c5.load_matrices()
     monkeypatch.setattr(c5, "M6_MODEL", tmp_path / "missing.joblib")
-    assert c5.load_verified_m6(X_te, np.zeros(len(X_te))) is None
+    assert c5.load_verified_m6(X_te, np.zeros(len(X_te))) is None          # missing file
+    path = tmp_path / "three_class.joblib"
+    joblib.dump(DummyClassifier().fit(np.zeros((6, 1)), [0, 1, 2, 0, 1, 2]), path)
+    monkeypatch.setattr(c5, "M6_MODEL", path)
+    assert c5.load_verified_m6(X_te, np.zeros(len(X_te))) is None          # incompatible: skipped, no crash
+    path2 = tmp_path / "garbage.joblib"
+    path2.write_bytes(b"not a pickle")
+    monkeypatch.setattr(c5, "M6_MODEL", path2)
+    assert c5.load_verified_m6(X_te, np.zeros(len(X_te))) is None          # unreadable: skipped
+
+
+def test_logit_shift_properties():
+    p = np.array([0.03, 0.30, 0.90])
+    q_obs = np.array([0.45, 0.45, 0.45])
+    np.testing.assert_allclose(c5.logit_shift(p, q_obs, q_obs), p)        # no change -> exactly p
+    up = c5.logit_shift(p, q_obs, np.full(3, 0.55))
+    assert (up > p).all() and (up < 1).all()
+    assert up[0] < 0.05                                                    # proportionate for a low-risk account
+    assert (c5.logit_shift(p, q_obs, np.full(3, 0.35)) < p).all()
 
 
 def test_agreement_excludes_unchanged_accounts():
