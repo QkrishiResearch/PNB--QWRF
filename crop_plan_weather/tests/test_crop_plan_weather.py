@@ -95,6 +95,7 @@ class _FakeBackend:
     name = "Fake-QA"
     num_qubits = 6
 
+    @property
     def configuration(self):
         return {"max_shots": 500, "num_qubits": 6}
 
@@ -110,5 +111,35 @@ def test_quantum_art_files_use_this_variants_names_and_label(tmp_path, monkeypat
     df = run_demo.run_on_quantum_art(res, "Fake-QA", 1, 400, tmp_path)
     assert fake.kw["label"].startswith("qwrf-crop-plan-weather")
     assert df.loc[0, "label"] == run_demo.LABEL and np.isclose(df.loc[0, "share_feasible"], 0.8)
-    assert (tmp_path / "quantum_art" / "crop_plan_weather_quantum_art_Fake-QA_xy_p1_v1.csv").exists()
-    assert not list((tmp_path / "quantum_art").glob("crop_plan_quantum_art_*"))
+    qa = tmp_path / "quantum_art"
+    assert (qa / "crop_plan_weather_quantum_art_Fake-QA_xy_p1_fake-w1_v1.csv").exists()
+    assert (qa / "crop_plan_weather_quantum_art_Fake-QA_xy_p1_fake-w1_counts_v1.json").exists()
+    assert not list(qa.glob("crop_plan_quantum_art_*"))
+    assert json.loads((qa / "jobs" / "fake-w1.json").read_text())["mixer"] == "xy"
+
+
+class _FetchBackend(_FakeBackend):
+    def status(self, job_id):
+        return "DONE"
+
+    def result(self, job_id, query_timeout=None):
+        return _FakeJob().result()
+
+    def run(self, circuit, **kw):
+        raise AssertionError("fetch must not resubmit")
+
+
+def test_fetch_uses_the_submission_record_and_refuses_contradictions(tmp_path, monkeypatch):
+    res = run_demo.run(SMALL, tmp_path)
+    monkeypatch.setattr(qaoa, "quantum_art_backend", lambda name: _FakeBackend())
+    run_demo.run_on_quantum_art(res, "Fake-QA", 1, 400, tmp_path, ideal=True)
+    monkeypatch.setattr(qaoa, "quantum_art_backend", lambda name: _FetchBackend())
+    df = run_demo.fetch_from_quantum_art(res, "Fake-QA", "fake-w1", tmp_path)
+    assert bool(df.loc[0, "ideal_simulation"]) and df.loc[0, "settings_source"] == "submission_record"
+    with pytest.raises(ValueError, match="different settings"):
+        run_demo.fetch_from_quantum_art(res, "Fake-QA", "fake-w1", tmp_path, ideal=False)
+
+
+def test_full_run_refuses_a_depth_it_does_not_build():
+    with pytest.raises(SystemExit):
+        run_demo.main(["--quantum-art", "Fake-QA", "--qa-layers", "4"])

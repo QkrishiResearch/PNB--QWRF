@@ -87,7 +87,7 @@ For each scenario, the method finds the **10 past district-years whose kharif we
 | `crop_plan_weather_sensitivity_v1.csv` | Optimum across `weather_weight` and the number of analogues |
 | `crop_plan_weather_instance_v1.json` | Inputs, Σ, M, λ, scenarios used and excluded |
 | `crop_plan_weather_validation_checks_v1.csv` | 15 checks (all pass) |
-| `quantum_art/` | Hardware runs, when made (`crop_plan_weather_quantum_art_*`) |
+| `quantum_art/` | Hardware runs: `crop_plan_weather_quantum_art_<backend>_<mixer>_p<p>[_ideal]_<job_id>_v1.csv` and raw counts (saved before scoring); `jobs/<job_id>.json` records each job's settings at submission, and `--qa-fetch` reads them. The two runs above were saved before job ids were added to the names. |
 
 ## Run (from the repository root, same environment as `crop_plan/requirements.txt`)
 

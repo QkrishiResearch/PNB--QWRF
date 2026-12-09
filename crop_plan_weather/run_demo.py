@@ -117,6 +117,7 @@ def run(cfg: dict = DEFAULTS, out_dir: Path = RESULTS) -> dict:
     plans = qubo.feasible_plans(J, K)
     best_plan, best_obj = _best(plans, S, h, mu, J)
     exact_counts = np.bincount(np.argmax(qubo.decode(int(opt_states[0]), J, K), axis=1), minlength=K)
+    opt_plans = {tuple(np.bincount(np.argmax(qubo.decode(int(s), J, K), axis=1), minlength=K)) for s in opt_states}
     hist_counts, _ = _best(plans, sigma, h, mu, J)
 
     checks = [
@@ -130,7 +131,7 @@ def run(cfg: dict = DEFAULTS, out_dir: Path = RESULTS) -> dict:
          bool((D >= 0).all() and np.linalg.eigvalsh(M).min() > -1e-12)),
         ("brute force optimum is feasible (one-hot)", bool(feas[opt_states].all())),
         ("feasible-plan enumeration agrees with 2^n brute force",
-         bool(np.array_equal(best_plan, exact_counts)) and np.isclose(best_obj, e_min, atol=1e-9)),
+         tuple(best_plan) in opt_plans and bool(np.isclose(best_obj, e_min, atol=1e-9))),
         ("penalty safe: every infeasible energy > every feasible energy", bool(E[~feas].min() > E[feas].max())),
     ]
     cost_op, offset = qaoa.qubo_to_ising(full)
@@ -151,7 +152,7 @@ def run(cfg: dict = DEFAULTS, out_dir: Path = RESULTS) -> dict:
     plan_key = np.array([tuple(qubo.shares(int(st), J, K) * J) for st in feas_idx], dtype=float)
     e_max_feasible = float(E[feas].max())
     for mixer in cfg["mixers"]:
-        angles = qaoa.optimise_angles(scaled_op, cfg["layers"], seed=cfg["seed"], grid=cfg["grid"],
+        angles = qaoa.optimise_angles(scaled_op, cfg["layers"], grid=cfg["grid"],
                                       maxiter=cfg["maxiter"], mixer=mixer, n_blocks=J, n_crops=K)
         for p in cfg["layers"]:
             a_p = angles[p]
@@ -234,29 +235,45 @@ def run(cfg: dict = DEFAULTS, out_dir: Path = RESULTS) -> dict:
             "exact_counts": exact_counts, "historical_counts": hist_counts, "impacts": imp}
 
 
-def _save_quantum_art(res: dict, run_info: dict, mixer: str, layers: int, out_dir: Path, ideal: bool) -> pd.DataFrame:
-    """Score with crop_plan's scorer (unchanged), then store under this variant's names and label."""
-    tmp = Path(tempfile.mkdtemp(prefix="crop_plan_weather_qa_"))
-    df = base.score_quantum_art(res, run_info, mixer, layers, tmp, ideal).assign(label=LABEL)
+def _save_quantum_art(res: dict, run_info: dict, mixer: str, layers: int, out_dir: Path, ideal: bool,
+                      settings_source: str) -> pd.DataFrame:
+    """Save the raw counts, score them with crop_plan's scorer (unchanged) and store the scores
+    under this variant's names and label. Names carry the job id: no run overwrites another."""
     out = Path(out_dir) / "quantum_art"
     out.mkdir(parents=True, exist_ok=True)
-    tag = f"{run_info['backend']}_{mixer}_p{layers}{'_ideal' if ideal else ''}"
-    df.to_csv(out / f"crop_plan_weather_quantum_art_{tag}_v1.csv", index=False)
+    tag = f"{run_info['backend']}_{mixer}_p{layers}{'_ideal' if ideal else ''}_{run_info['job_id']}"
     (out / f"crop_plan_weather_quantum_art_{tag}_counts_v1.json").write_text(
-        json.dumps(run_info["counts"], indent=1) + "\n", encoding="utf-8")
+        json.dumps(run_info["counts"], indent=1) + "\n", encoding="utf-8")   # before scoring
+    with tempfile.TemporaryDirectory(prefix="crop_plan_weather_qa_") as tmp:
+        df = base.score_quantum_art(res, run_info, mixer, layers, Path(tmp), ideal,
+                                    settings_source=settings_source).assign(label=LABEL)
+    df.to_csv(out / f"crop_plan_weather_quantum_art_{tag}_v1.csv", index=False)
     return df
 
 
 def run_on_quantum_art(res, backend_name, layers, shots, out_dir, ideal=False, mixer="xy") -> pd.DataFrame:
     backend = qaoa.quantum_art_backend(backend_name)
     label = f"qwrf-crop-plan-weather-{res['instance']['district_name'].lower()}-{mixer}-p{layers}"
-    info = qaoa.sample_quantum_art(res["circuits"][(mixer, layers)], backend, shots, label, ideal_simulation=ideal)
-    return _save_quantum_art(res, info, mixer, layers, out_dir, ideal)
+    info = qaoa.sample_quantum_art(
+        res["circuits"][(mixer, layers)], backend, shots, label, ideal_simulation=ideal,
+        on_submit=lambda job_id, n: base.record_submission(out_dir, job_id, backend.name, mixer, layers, n, ideal, label))
+    return _save_quantum_art(res, info, mixer, layers, out_dir, ideal, "submission")
 
 
-def fetch_from_quantum_art(res, backend_name, job_id, layers, out_dir, ideal=False, mixer="xy") -> pd.DataFrame:
+def fetch_from_quantum_art(res, backend_name, job_id, out_dir, layers=None, ideal=None, mixer=None) -> pd.DataFrame:
+    """Score a submitted job without resubmitting; settings from its submission record when there is one
+    (contradicting arguments are refused), otherwise from the arguments (default xy, p = 1, hardware)."""
+    rec = base.read_submission(out_dir, job_id)
+    given = {"mixer": mixer, "layers_p": layers, "ideal_simulation": ideal}
+    if rec is not None:
+        clash = {k: (v, rec[k]) for k, v in given.items() if v is not None and v != rec[k]}
+        if clash:
+            raise ValueError(f"Job {job_id} was submitted with different settings (given, recorded): {clash}")
+        mixer, layers, ideal, source = rec["mixer"], rec["layers_p"], rec["ideal_simulation"], "submission_record"
+    else:
+        mixer, layers, ideal, source = mixer or "xy", layers or 1, bool(ideal), "command_line (no submission record)"
     info = qaoa.fetch_quantum_art(qaoa.quantum_art_backend(backend_name), job_id)
-    return _save_quantum_art(res, info, mixer, layers, out_dir, ideal)
+    return _save_quantum_art(res, info, mixer, layers, out_dir, ideal, source)
 
 
 def main(argv=None) -> int:
@@ -265,12 +282,14 @@ def main(argv=None) -> int:
     ap.add_argument("--weather-weight", type=float, default=DEFAULTS["weather_weight"])
     ap.add_argument("--quantum-art", metavar="BACKEND", default=None,
                     help="Also sample on this Quantum Art backend (e.g. Montage-E). Needs QART_API_KEY. External service.")
-    ap.add_argument("--qa-layers", type=int, default=1)
-    ap.add_argument("--qa-mixer", choices=["xy", "x"], default="xy")
+    ap.add_argument("--qa-layers", type=int, default=None, help="Depth sent (default 1).")
+    ap.add_argument("--qa-mixer", choices=["xy", "x"], default=None, help="Variant sent (default xy).")
     ap.add_argument("--qa-shots", type=int, default=776, help="Montage-E allows at most 776 for this circuit size.")
-    ap.add_argument("--qa-ideal", action="store_true", help="Ask Quantum Art for a noiseless (ideal) simulation run.")
+    ap.add_argument("--qa-ideal", action="store_true", default=None,
+                    help="Ask Quantum Art for a noiseless (ideal) simulation run.")
     ap.add_argument("--qa-fetch", metavar="JOB_ID", default=None,
-                    help="Score an already submitted job (needs --quantum-art; no resubmission).")
+                    help="Score an already submitted job (needs --quantum-art; no resubmission). Settings come "
+                         "from the job's submission record when there is one.")
     ap.add_argument("--qa-only", action="store_true",
                     help="Only tune the circuit sent to Quantum Art; simulator files go to a temporary folder.")
     a = ap.parse_args(argv)
@@ -278,16 +297,20 @@ def main(argv=None) -> int:
     if (a.qa_fetch or a.qa_only) and not a.quantum_art:
         ap.error("--qa-fetch and --qa-only need --quantum-art BACKEND")
     if a.qa_fetch:
-        res = run({**cfg, "mixers": []}, Path(tempfile.mkdtemp(prefix="crop_plan_weather_fetch_")))
-        print(fetch_from_quantum_art(res, a.quantum_art, a.qa_fetch, a.qa_layers, a.outdir, a.qa_ideal,
-                                     a.qa_mixer).to_string(index=False))
+        with tempfile.TemporaryDirectory(prefix="crop_plan_weather_fetch_") as tmp:
+            res = run({**cfg, "mixers": []}, Path(tmp))
+            print(fetch_from_quantum_art(res, a.quantum_art, a.qa_fetch, a.outdir, a.qa_layers, a.qa_ideal,
+                                         a.qa_mixer).to_string(index=False))
         return 0
+    layers, mixer, ideal = a.qa_layers or 1, a.qa_mixer or "xy", bool(a.qa_ideal)
     if a.qa_only:
-        res = run({**cfg, "mixers": [a.qa_mixer], "layers": list(range(1, a.qa_layers + 1))},
-                  Path(tempfile.mkdtemp(prefix="crop_plan_weather_qa_")))
-        print(run_on_quantum_art(res, a.quantum_art, a.qa_layers, a.qa_shots, a.outdir, a.qa_ideal,
-                                 a.qa_mixer).to_string(index=False))
+        with tempfile.TemporaryDirectory(prefix="crop_plan_weather_qa_") as tmp:
+            res = run({**cfg, "mixers": [mixer], "layers": list(range(1, layers + 1))}, Path(tmp))
+            print(run_on_quantum_art(res, a.quantum_art, layers, a.qa_shots, a.outdir, ideal, mixer).to_string(index=False))
         return 0
+    if a.quantum_art and (layers not in DEFAULTS["layers"] or mixer not in DEFAULTS["mixers"]):
+        ap.error(f"The full run builds layers {DEFAULTS['layers']} and mixers {DEFAULTS['mixers']}; "
+                 f"use --qa-only for --qa-layers {layers} / --qa-mixer {mixer}.")
     res = run(cfg, a.outdir)
     pd.set_option("display.width", 240)
     print(LABEL)
@@ -300,8 +323,7 @@ def main(argv=None) -> int:
     print(res["sensitivity"].drop(columns=["label"]).to_string(index=False))
     print(res["checks"].to_string(index=False))
     if a.quantum_art:
-        print(run_on_quantum_art(res, a.quantum_art, a.qa_layers, a.qa_shots, a.outdir, a.qa_ideal,
-                                 a.qa_mixer).to_string(index=False))
+        print(run_on_quantum_art(res, a.quantum_art, layers, a.qa_shots, a.outdir, ideal, mixer).to_string(index=False))
     return 0
 
 
