@@ -1,0 +1,123 @@
+{
+  "label": "ILLUSTRATIVE: yield risk only, income not modelled, not advice; reviewer-only",
+  "district_code": 502,
+  "district_name": "ANANTAPURAMU",
+  "crops": [
+    "groundnut",
+    "chickpea",
+    "pigeonpea",
+    "cotton",
+    "rice"
+  ],
+  "seasons": {
+    "groundnut": "kharif/rabi",
+    "chickpea": "rabi",
+    "pigeonpea": "kharif",
+    "cotton": "kharif",
+    "rice": "kharif/rabi"
+  },
+  "n_blocks": 4,
+  "n_qubits": 20,
+  "current_shares": {
+    "groundnut": 0.706325,
+    "chickpea": 0.10059,
+    "pigeonpea": 0.078996,
+    "cotton": 0.069923,
+    "rice": 0.044166
+  },
+  "caps": {
+    "groundnut": 0.858202,
+    "chickpea": 0.197847,
+    "pigeonpea": 0.162493,
+    "cotton": 0.140089,
+    "rice": 0.102061
+  },
+  "staple_crops": [
+    "chickpea",
+    "pigeonpea",
+    "rice"
+  ],
+  "staple_share_now": 0.223752,
+  "mu": 1.0,
+  "onehot_penalty_P": 6.768351,
+  "relative_yield_years": [
+    2015,
+    2016,
+    2017,
+    2018,
+    2019
+  ],
+  "covariance": [
+    [
+      0.20121403,
+      0.15075109,
+      0.1334215,
+      0.13476345,
+      0.02507079
+    ],
+    [
+      0.15075109,
+      0.18711428,
+      0.12151934,
+      0.09872093,
+      0.03293842
+    ],
+    [
+      0.1334215,
+      0.12151934,
+      0.16686919,
+      0.07666012,
+      0.02564883
+    ],
+    [
+      0.13476345,
+      0.09872093,
+      0.07666012,
+      0.15298048,
+      0.00969345
+    ],
+    [
+      0.02507079,
+      0.03293842,
+      0.02564883,
+      0.00969345,
+      0.03577611
+    ]
+  ],
+  "ledoit_wolf_shrinkage": 0.175174,
+  "condition_number_shrunk": 20.968,
+  "condition_number_sample": 1.37568e+16,
+  "sample_rank": 4,
+  "energy_min": 0.1903436444576701,
+  "energy_max": 439.0589115727119,
+  "n_optimal_states": 4,
+  "config": {
+    "district_code": 502,
+    "n_crops": 5,
+    "n_blocks": 4,
+    "mu": 1.0,
+    "layers": [
+      1,
+      2,
+      3
+    ],
+    "mixers": [
+      "x",
+      "xy"
+    ],
+    "grid": 8,
+    "maxiter": 150,
+    "seed": 98,
+    "shots": 1000,
+    "cap_margin": 0.05,
+    "staple_floor": 0.9,
+    "mu_sweep": [
+      0.0,
+      0.1,
+      0.3,
+      1.0,
+      3.0,
+      10.0
+    ]
+  }
+}

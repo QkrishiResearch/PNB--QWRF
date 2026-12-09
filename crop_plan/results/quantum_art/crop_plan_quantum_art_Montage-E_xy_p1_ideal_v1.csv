@@ -1,0 +1,2 @@
+label,run_utc,backend,job_id,ideal_simulation,mixer,layers_p,shots,shots_requested,share_optimal,share_feasible,best_shot_is_optimal,best_shot_gap,most_frequent_plan,most_frequent_plan_is_optimal
+"ILLUSTRATIVE: yield risk only, income not modelled, not advice; reviewer-only",2026-12-09T14:43:47+00:00,Montage-E,dc42c328278f,True,xy,1,776,776,0.1958762886597938,1.0,True,0.0,"{""groundnut"": 1.0, ""chickpea"": 0.0, ""pigeonpea"": 0.0, ""cotton"": 0.0, ""rice"": 0.0}",False

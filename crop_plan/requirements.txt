@@ -1,0 +1,11 @@
+# Problem B crop-plan QAOA demonstration (Issue #98). Python 3.12.
+# Exact versions that produced crop_plan/results/ (Qiskit 2.x; separate from the root
+# requirements, which pin xgboost<3 for other modules).
+qiskit==2.6.3
+qiskit-aer==0.18.4
+qart-qiskit-provider==2.0.3   # Quantum Art QaaS provider; only needed for --quantum-art
+numpy==2.5.5
+pandas==3.1.2
+scipy==1.18.1
+scikit-learn==1.9.1
+pytest==9.2.0

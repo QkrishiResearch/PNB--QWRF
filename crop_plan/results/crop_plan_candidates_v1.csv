@@ -1,0 +1,9 @@
+plan,label,share__groundnut,share__chickpea,share__pigeonpea,share__cotton,share__rice,risk_variance,distance_l1_from_current,objective,within_caps,staple_share,staple_ok
+current_mix,"ILLUSTRATIVE: yield risk only, income not modelled, not advice; reviewer-only",0.7063,0.1006,0.079,0.0699,0.0442,0.160022,0.0,0.160022,True,0.223752,True
+exact_optimum,"ILLUSTRATIVE: yield risk only, income not modelled, not advice; reviewer-only",0.75,0.0,0.0,0.0,0.25,0.12482,0.499018,0.190344,False,0.25,True
+qaoa_x_p1_most_likely_plan,"ILLUSTRATIVE: yield risk only, income not modelled, not advice; reviewer-only",0.25,0.0,0.25,0.25,0.25,0.08546,1.11383,0.407848,False,0.5,True
+qaoa_x_p2_most_likely_plan,"ILLUSTRATIVE: yield risk only, income not modelled, not advice; reviewer-only",0.25,0.25,0.0,0.25,0.25,0.09256,1.070642,0.404152,False,0.5,True
+qaoa_x_p3_most_likely_plan,"ILLUSTRATIVE: yield risk only, income not modelled, not advice; reviewer-only",0.25,0.0,0.25,0.25,0.25,0.08546,1.11383,0.407848,False,0.5,True
+qaoa_xy_p1_most_likely_plan,"ILLUSTRATIVE: yield risk only, income not modelled, not advice; reviewer-only",0.75,0.0,0.0,0.0,0.25,0.12482,0.499018,0.190344,False,0.25,True
+qaoa_xy_p2_most_likely_plan,"ILLUSTRATIVE: yield risk only, income not modelled, not advice; reviewer-only",1.0,0.0,0.0,0.0,0.0,0.201214,0.58735,0.310658,False,0.0,False
+qaoa_xy_p3_most_likely_plan,"ILLUSTRATIVE: yield risk only, income not modelled, not advice; reviewer-only",1.0,0.0,0.0,0.0,0.0,0.201214,0.58735,0.310658,False,0.0,False
