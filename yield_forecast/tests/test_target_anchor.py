@@ -1,5 +1,6 @@
 """Tests for the forecast anchor (Issue #92)."""
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -12,7 +13,10 @@ from yield_forecast.train_forecast import (
     target_anchor_mode,
 )
 
-CONFIG = json.load(open("yield_forecast/models/model_config.json", encoding="utf-8"))
+ROOT = Path(__file__).resolve().parents[2]
+with open(ROOT / "yield_forecast" / "models" / "model_config.json", encoding="utf-8") as _f:
+    CONFIG = json.load(_f)
+RESULTS = ROOT / "yield_forecast" / "results"
 
 
 def _cfg(mode):
@@ -37,6 +41,11 @@ def _frames(offset=400.0, n_districts=12):
 
 def test_committed_config_uses_zero_anchor():
     assert target_anchor_mode(CONFIG) == "zero"
+
+
+def test_missing_anchor_key_defaults_to_zero():
+    assert target_anchor_mode({}) == "zero"
+    assert ClimatologyBaseline().anchor == "zero"
 
 
 def test_unknown_anchor_mode_is_rejected():
@@ -65,9 +74,9 @@ def test_zero_anchor_does_not_carry_the_training_years_departure(model):
 
 
 def test_committed_predictions_use_zero_climatology():
-    preds = pd.read_csv("yield_forecast/results/predictions_forward_chaining_v1.csv")
+    preds = pd.read_csv(RESULTS / "predictions_forward_chaining_v1.csv")
     clim = preds[preds["model"] == "Climatology"]
     assert np.allclose(clim["predicted_yield_anomaly"], 0.0)
     # The previous design is kept for comparison.
-    old = pd.read_csv("yield_forecast/results/experiments/training_mean_anchor_v1/predictions_forward_chaining_v1.csv")
+    old = pd.read_csv(RESULTS / "experiments" / "training_mean_anchor_v1" / "predictions_forward_chaining_v1.csv")
     assert not np.allclose(old.loc[old["model"] == "Climatology", "predicted_yield_anomaly"], 0.0)

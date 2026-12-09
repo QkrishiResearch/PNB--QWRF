@@ -159,8 +159,10 @@ Results are reproducible only with the exact package versions pinned in `yield_f
    - **In raw kg/ha every model is worse than climatology** (XGBoost +4.1%), driven by sugarcane (−10.9% skill).
    - The earlier "−16% versus climatology" headline was measured against a baseline that carried 2017's good year into 2018.
 3. **Chosen after seeing the test years.** Both target scaling and the zero anchor were adopted after inspecting the 2018–2019 results, and several variants were compared, so the p-values are optimistic.
-   - A forward-chaining leave-one-district-out check (`experiment_lodo.py`, run under the old anchor) supported scaling but reused the same two test years.
-   - A five-year check (below) did **not** confirm the size of the gain: it shrinks to about 2–3% and is not significant.
+   - **The leave-one-district-out check no longer supports a significant gain.** Under the zero anchor (`experiment_lodo.py`), the scaled tree models are +1.1% to +2.5% better than climatology in 8–11 of 13 districts, but none is significant (p ≥ 0.08). Under the old anchor this check showed +7–8% in 11–12 districts, significant. It also reuses the same two test years.
+   - **The five-year check (below) agrees: about +2–3%, not significant.** It is now run under the same anchor, which barely changes it, because its leave-one-year-out baselines are already close to zero-mean.
+   - **Shrinkage** (`experiment_scaled_shrinkage.py`): a 50/50 blend of the model with the zero-anomaly climatology is significantly better than climatology for the three tree models (+2.2% to +2.5%, p ≤ 0.0034). It is the most stable variant, but the gain is just as small.
+   - **The old-anchor outputs of all three experiments** are kept in `results/experiments/training_mean_anchor_v1/`.
 4. **Significance test.** Per-district mean differences in scaled absolute error are tested with a two-sided Wilcoxon signed-rank test across the 13 districts (rows within a district, year and crop are clustered). With 13 districts the smallest attainable $p$ is 0.000244. Only two test years exist, so $p$-values are indicative.
 5. **Fold reversal.** In kg/ha, XGBoost, CatBoost and Ridge beat climatology in Fold 1 (2018), and every model is worse in Fold 2 (2019).
 6. **Still not a usable predictor.** $R^2$ is negative for every model (best: XGBoost −0.215).
@@ -193,6 +195,8 @@ XGBoost improves on the zero-anomaly climatology in 7 of 11 crops (zero anchor).
 
 Only 2015-2019 are available, and forward chaining scores just two of those years. `experiment_five_year_loyo.py` re-estimates the weather-yield response on **all five years** with nested leave-one-year-out validation: for each held-out year, every anomaly (target and weather) is recomputed from raw values with a baseline that excludes both the row's own year and the held-out year, so training anomalies never contain the held-out year. Because the baselines use later years, this track **cannot support a forecasting claim**; it estimates how strongly weather relates to yield.
 
+Run under the zero anchor (Issue #92). The results are essentially identical to the old anchor's, because the leave-one-year-out baselines already make training anomalies close to zero-mean. They are now directly comparable with the forward-chaining results above.
+
 Recomputation check: the held-out-year anomalies match the source leave-one-year-out files (`yield_anomalies_v1.csv`, `weather_anomalies_v1.csv`) to about 1e-13 on 642 yield and 4901 weather values compared, with none missing.
 
 | Model | Raw-target skill | Scaled-target skill | Scaled: years better than climatology | Scaled: district Wilcoxon p | Verdict (scaled) |
@@ -204,24 +208,24 @@ Recomputation check: the held-out-year anomalies match the source leave-one-year
 
 XGBoost's scaled-target skill by held-out year: 2015: -0.3%, 2016: -0.2%, 2017: +5.4%, 2018: +4.0%, 2019: +3.1%.
 
-**What this changes.** (1) Target scaling is still essential: with the raw target no model beats climatology. (2) But the gain over climatology across five years is **about +2 to +3%, not the +9% seen on 2018-2019**, it is **not statistically distinguishable from zero** (p 0.13 to 0.17), and the tree models are better in only 3 of 5 held-out years (2017 to 2019) and marginally worse in 2015 and 2016 (Ridge: 4 of 5). The headline forward-chaining gain should therefore be read as largely specific to those two test years and optimistic. The honest summary is: weather adds a small, unconfirmed improvement over a crop-mean baseline.
+**What this changes.** (1) Target scaling is still essential: with the raw target no model beats climatology. (2) The gain over climatology across five years is **about +2 to +3%**. It is **not statistically distinguishable from zero** (p 0.13 to 0.17), and the tree models are better in only 3 of 5 held-out years (2017 to 2019), marginally worse in 2015 and 2016 (Ridge: 4 of 5). This now agrees with the zero-anchored forward-chaining result (+3.3%). The old forward-chaining figure of +9% came mainly from the easier training-mean baseline. The honest summary: weather adds a small, unconfirmed improvement over the long-run normal.
 
 ### Calibrated prediction intervals (exploratory; `experiment_calibrated_intervals.py`)
 
-The pipeline's 80% intervals use in-sample training residuals and one width in kg/ha for every crop, and they cover only about 72-74%. The experiment compares four ways of building them on the same folds, features and models (nothing re-tuned). The best, `oof_scaled`, is a split-conformal interval built from **out-of-fold residuals** (leave-one-district-out inside the training rows only, feature selection repeated inside each inner fold), **normalised by each crop's training standard deviation** so every crop gets its own width. The test year is never used to calibrate (a test confirms the bounds do not change when the test targets change).
+The legacy 80% intervals use in-sample training residuals and one width in kg/ha for every crop. Figures below are under the zero anchor (Issue #92). There the in-sample residuals include the training year's average departure, which widens the legacy bands to 79–81% coverage. Under the old anchor coverage was 72–74%. The experiment compares four ways of building them on the same folds, features and models (nothing re-tuned). The best, `oof_scaled`, is a split-conformal interval built from **out-of-fold residuals** (leave-one-district-out inside the training rows only, feature selection repeated inside each inner fold), **normalised by each crop's training standard deviation** so every crop gets its own width. The test year is never used to calibrate (a test confirms the bounds do not change when the test targets change).
 
 | Model | Coverage now -> calibrated | Worst crop's coverage now -> calibrated | Crops within 10 pts of 80% | Interval score (lower is better) | Coverage 2018 / 2019 (calibrated) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| Climatology | 71.9% -> **74.2%** | 4% -> **50%** | 2 of 11 -> **8 of 11** | 7.41 -> **4.80** | 66% / 83% |
-| XGBoost | 74.2% -> **76.2%** | 8% -> **59%** | 1 of 11 -> **8 of 11** | 6.46 -> **4.55** | 66% / 86% |
-| RandomForest | 74.2% -> **74.2%** | 15% -> **59%** | 2 of 11 -> **8 of 11** | 6.62 -> **4.62** | 65% / 84% |
-| CatBoost | 72.7% -> **75.4%** | 12% -> **59%** | 2 of 11 -> **8 of 11** | 6.68 -> **4.64** | 66% / 85% |
-| Ridge | 73.8% -> **73.0%** | 8% -> **59%** | 3 of 11 -> **6 of 11** | 7.35 -> **4.83** | 64% / 82% |
+| Climatology | 79.3% -> **75.8%** | 12% -> **59%** | 1 of 11 -> **6 of 11** | 6.91 -> **4.53** | 65% / 87% |
+| XGBoost | 79.3% -> **77.3%** | 4% -> **59%** | 2 of 11 -> **7 of 11** | 6.77 -> **4.35** | 70% / 85% |
+| RandomForest | 79.3% -> **74.2%** | 12% -> **59%** | 1 of 11 -> **6 of 11** | 6.72 -> **4.37** | 63% / 85% |
+| CatBoost | 80.5% -> **76.6%** | 8% -> **64%** | 2 of 11 -> **8 of 11** | 6.92 -> **4.41** | 66% / 87% |
+| Ridge | 81.2% -> **75.0%** | 19% -> **64%** | 2 of 11 -> **9 of 11** | 7.34 -> **4.63** | 65% / 85% |
 
 **What it shows**
-- **Per-crop calibration is the real fix.** The current rule looks acceptable overall but is badly wrong by crop: its worst crop is covered only 4-15% of the time (sugarcane's intervals are far too narrow) while small crops are covered almost always (far too wide). The calibrated version brings the worst crop to 50-59% and puts 6-8 of 11 crops within 10 points of 80%.
-- **Sharper at the same coverage.** Intervals are about half as wide in crop-std units (2.7-2.9 against 4.9-5.6), and the interval score, which penalises both width and misses, improves by 30-35% for every model.
-- **Overall coverage is still short of 80%** (73-76%) and this is a limit, not a bug. The calibration data come from one training year (2017), so they cannot see a **year-level shift**: errors on the 2018 test year were about 1.43-1.51x the calibration error (coverage 64-66%), while 2019 was about 0.92-0.99x (coverage 82-86%, at or above nominal). More training years allow leave-one-year-out calibration inside the training window, which would capture that shift.
+- **Per-crop calibration is the real fix.** The legacy rule looks acceptable overall but is badly wrong by crop. Its worst crop is covered only 4–19% of the time (sugarcane's intervals are far too narrow), while small crops are covered almost always (far too wide). The calibrated version brings the worst crop to 59–64% and puts 6–9 of 11 crops within 10 points of 80%.
+- **Sharper.** Intervals are about half as wide in crop-std units (2.6–2.7 against 5.4–6.0). The interval score, which penalises both width and misses, improves by 34–37% for every model.
+- **Overall coverage is still short of 80%** (74–77%), and this is a limit, not a bug. The calibration data come from one training year (2017), so they cannot see a **year-level shift**. Errors on the 2018 test year were about 1.27–1.36× the calibration error (coverage 63–70%), while 2019 was about 0.88–0.93× (coverage 85–87%). More training years allow leave-one-year-out calibration inside the training window, which would capture that shift.
 - Two test years and 13 districts, so this is indicative. It is now the pipeline's default interval (the `pi_*_80` columns, labelled `oof_conformal_per_crop_exploratory`); the old in-sample interval is kept in the `*_in_sample` columns.
 
 ---
@@ -230,10 +234,11 @@ The pipeline's 80% intervals use in-sample training residuals and one width in k
 
 - **Default method (`oof_conformal_per_crop`):** prediction $\pm\, q \times \sigma_{\text{crop}}$, where $\sigma_{\text{crop}}$ is the crop's training-fold standard deviation and $q$ is the split-conformal quantile of **out-of-fold** residuals divided by $\sigma_{\text{crop}}$. The out-of-fold residuals come from leave-one-district-out cross-validation **inside the training rows only**, with feature selection repeated inside each inner fold. The test year is never used to calibrate (tested).
 - **Status label:** **`oof_conformal_per_crop_exploratory`**. "Calibrated" describes the method, not the outcome: coverage is **measured on the test years and reported, and it falls short of 80%**.
-- **Measured coverage vs the 80% target (pooled, 256 test rows):** Climatology 74.2%, XGBoost 76.2%, RandomForest 74.2%, CatBoost 75.4%, Ridge 73.0%. By year: 2018 64-66% and 2019 82-86%.
-- **Per crop:** the worst crop's coverage is 50-59% (the legacy in-sample interval: 4-15%). Per-crop coverage is in `crop_level_evaluation_metrics_v1.csv` (`pi_coverage_80`).
-- **Legacy interval kept for comparison:** the old in-sample rule (prediction $\pm$ the 80th percentile of absolute in-sample training residuals, one width in kg/ha for every crop) is in the `*_in_sample` columns. Its pooled coverage was 72-74%, and it is far too narrow for sugarcane and far too wide for small crops. Interval score (lower is better, crop-std units): Climatology 7.41 -> 4.80, XGBoost 6.46 -> 4.55, RandomForest 6.62 -> 4.62, CatBoost 6.68 -> 4.64, Ridge 7.35 -> 4.83 (legacy -> default, 30-35% better).
-- **Why coverage is still short:** the calibration data come from a single training year (2017), so they cannot reveal a **year-level shift**. The 2018 test errors were about 1.5x the calibration error, while 2019 matched it.
+- **Measured coverage vs the 80% target (pooled, 256 test rows; zero anchor):** Climatology 75.8%, XGBoost 77.3%, RandomForest 74.2%, CatBoost 76.6%, Ridge 75.0%. By year: 2018 63–70% and 2019 85–87%.
+- **Per crop:** the worst crop's coverage is 59–64% (the legacy in-sample interval: 4–19%). Per-crop coverage is in `crop_level_evaluation_metrics_v1.csv` (`pi_coverage_80`).
+- **Legacy interval kept for comparison:** the old in-sample rule (prediction $\pm$ the 80th percentile of absolute in-sample training residuals, one width in kg/ha for every crop) is in the `*_in_sample` columns. Its pooled coverage is 79–81% under the zero anchor (72–74% under the old anchor). It is still far too narrow for sugarcane and far too wide for small crops. Interval score (lower is better, crop-std units), legacy to default: Climatology 6.91 → 4.53, XGBoost 6.77 → 4.35, RandomForest 6.72 → 4.37, CatBoost 6.92 → 4.41, Ridge 7.34 → 4.63 (34–37% better).
+- **Residuals include year-level departures (intended).** Interval residuals are measured against the actual anomaly. Under the zero anchor they therefore include the training years' average departure, the year-level shift the forecast does not predict. This widens the in-sample bands on purpose, so the intervals cover year effects instead of only within-year noise.
+- **Why coverage is still short:** the calibration data come from a single training year (2017), so they cannot reveal a **year-level shift**. The 2018 test errors were about 1.3× the calibration error, while 2019 was slightly below it.
 - **Switching back:** set `prediction_intervals.method` to `in_sample_residual_quantile` in `models/model_config.json`.
 - **Recommendation:** with a longer history, calibrate with leave-one-year-out inside the training window so the year-level shift is visible (see `docs/RETRAINING_ON_LONGER_HISTORY.md`).
 

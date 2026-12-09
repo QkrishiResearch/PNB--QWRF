@@ -30,6 +30,9 @@ from yield_forecast.experiment_scaled_shrinkage import MODELS, build_models
 from yield_forecast.folds import generate_folds
 from yield_forecast.train_forecast import (
     ClimatologyBaseline,
+    anchor_offsets,
+    crop_training_means,
+    target_anchor_mode,
     classify_performance,
     select_features_in_fold,
 )
@@ -66,7 +69,10 @@ def run(dataset, config):
             s_tr = tr["crop"].map(scale).fillna(gstd).values
             s_te = te["crop"].map(scale).fillna(gstd).values
 
-            clim_te = ClimatologyBaseline().fit(tr, target).predict(te)
+            anchor = target_anchor_mode(cfg)  # Issue #92: same anchor as the main pipeline
+            means, gmean = crop_training_means(tr, target)
+            off_tr = anchor_offsets(tr, means, gmean, anchor)
+            clim_te = ClimatologyBaseline(anchor).fit(tr, target).predict(te)
             y_te = te[target].values
 
             ohe = OneHotEncoder(drop="first", sparse_output=False, handle_unknown="ignore")
@@ -87,10 +93,10 @@ def run(dataset, config):
             add("Climatology", "baseline", clim_te)
             for name in MODELS:
                 m = build_models(cfg)[name]
-                m.fit(X_tr, tr[target].values)
+                m.fit(X_tr, tr[target].values - off_tr)
                 add(name, "raw_target", m.predict(X_te))
                 m = build_models(cfg)[name]
-                m.fit(X_tr, tr[target].values / s_tr)
+                m.fit(X_tr, (tr[target].values - off_tr) / s_tr)
                 add(name, "scaled_target", m.predict(X_te) * s_te)
     return pd.DataFrame(recs)
 

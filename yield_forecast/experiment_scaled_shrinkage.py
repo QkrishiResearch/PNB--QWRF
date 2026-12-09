@@ -35,6 +35,9 @@ from yield_forecast.train_forecast import (
     MODEL_NAMES as MODELS,  # noqa: F401  (re-exported for the other experiments)
     build_models,  # noqa: F401
     ClimatologyBaseline,
+    anchor_offsets,
+    crop_training_means,
+    target_anchor_mode,
     classify_performance,
     select_features_in_fold,
 )
@@ -70,7 +73,10 @@ def run(dataset, config, outdir):
         s_tr = tr["crop"].map(scale).fillna(gstd).values
         s_te = te["crop"].map(scale).fillna(gstd).values
 
-        clim = ClimatologyBaseline().fit(tr, target)
+        anchor = target_anchor_mode(cfg)  # Issue #92: same anchor as the main pipeline
+        means, gmean = crop_training_means(tr, target)
+        off_tr = anchor_offsets(tr, means, gmean, anchor)
+        clim = ClimatologyBaseline(anchor).fit(tr, target)
         clim_te = clim.predict(te)
         y_te = te[target].values
 
@@ -79,7 +85,7 @@ def run(dataset, config, outdir):
         sc = StandardScaler()
         X_tr = np.hstack([ohe.fit_transform(tr[cats]), sc.fit_transform(tr[sel])])
         X_te = np.hstack([ohe.transform(te[cats]), sc.transform(te[sel])])
-        y_tr_scaled = tr[target].values / s_tr
+        y_tr_scaled = (tr[target].values - off_tr) / s_tr
 
         def add(model, pred, variant, w):
             for i in range(len(te)):

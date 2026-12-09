@@ -75,8 +75,14 @@ def target_anchor_mode(config: dict) -> str:
     zero (committed default since #92): the baseline predicts zero anomaly (yield = the multi-year prior mean), and models
         are fitted on the anomaly minus its per-crop training mean, so they predict only
         weather-driven deviations from the long-run normal.
+
+    Interval residuals are always measured against the actual anomaly. Under `zero` they
+    therefore include the training years' average departure: the year-level shift the
+    forecast does not predict (the cause of the 2018 miss). That is intended, so the
+    intervals cover year effects instead of only within-year noise.
     """
-    mode = config.get("target_anchor", {}).get("mode", "training_mean")
+    # A config without the key gets the committed design (zero), never the superseded one.
+    mode = config.get("target_anchor", {}).get("mode", "zero")
     if mode not in ANCHOR_MODES:
         raise ValueError(f"target_anchor.mode must be one of {ANCHOR_MODES}, got {mode!r}")
     return mode
@@ -96,7 +102,7 @@ def anchor_offsets(df: pd.DataFrame, means: dict, global_mean: float, mode: str)
 
 class ClimatologyBaseline:
     """Predicts historical mean anomaly per crop from training fold (or zero under the zero anchor)."""
-    def __init__(self, anchor: str = "training_mean"):
+    def __init__(self, anchor: str = "zero"):
         self.crop_means = {}
         self.global_mean = 0.0
         self.anchor = anchor
@@ -753,7 +759,8 @@ if __name__ == "__main__":
     parser.add_argument("--config", default="yield_forecast/models/model_config.json")
     parser.add_argument("--results-dir", default="yield_forecast/results")
     parser.add_argument("--target-anchor", choices=ANCHOR_MODES, default=None,
-                        help="Override target_anchor.mode: training_mean (committed #50 design) or zero (Issue #92).")
+                        help="Override target_anchor.mode: zero (committed default since #92) or training_mean (original #50 design). "
+                             "Experiment scripts read model_config.json and do not see this override.")
     parser.add_argument("--no-scale-target", action="store_true",
                         help="Train on the raw kg/ha anomaly (original v1 behaviour)")
     args = parser.parse_args()
