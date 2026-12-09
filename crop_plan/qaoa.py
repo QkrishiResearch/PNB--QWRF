@@ -207,9 +207,19 @@ def sample_quantum_art(circ: QuantumCircuit, backend, shots: int, label: str,
         shots = allowed
         job = backend.run(measured, shots=shots, label=label, ideal_simulation=ideal_simulation,
                           query_timeout=query_timeout)
+    print(f"Submitted Quantum Art job {job.job_id()} on {backend.name} ({shots} shots); waiting for the result. "
+          f"If you stop waiting, fetch it later with --qa-fetch {job.job_id()}.", flush=True)
     result = job.result()
     return {"job_id": job.job_id(), "backend": backend.name, "counts": result.get_counts(),
             "shots": shots, "shots_requested": shots_requested, "ideal_simulation": ideal_simulation}
+
+
+def fetch_quantum_art(backend, job_id: str, query_timeout: float | None = None) -> dict:
+    """Counts of an already submitted Quantum Art job (no resubmission, no new cost)."""
+    print(f"Job {job_id}: status {backend.status(job_id)}", flush=True)
+    result = backend.result(job_id, query_timeout=query_timeout)
+    counts = result.get_counts()
+    return {"job_id": job_id, "backend": backend.name, "counts": counts, "shots": int(sum(counts.values()))}
 
 
 def server_shot_limit(message: str) -> int | None:

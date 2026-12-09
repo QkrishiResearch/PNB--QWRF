@@ -199,11 +199,26 @@ def run(cfg: dict = DEFAULTS, out_dir: Path = RESULTS) -> dict:
 def run_on_quantum_art(res: dict, backend_name: str, layers: int, shots: int, out_dir: Path,
                        ideal_simulation: bool = False, mixer: str = "xy") -> pd.DataFrame:
     """Sample the bound depth-`layers` circuit on a Quantum Art backend and score the counts."""
-    from datetime import datetime, timezone
-
     backend = qaoa.quantum_art_backend(backend_name)
     label = f"qwrf-crop-plan-{res['instance']['district_name'].lower()}-{mixer}-p{layers}"
     run = qaoa.sample_quantum_art(res["circuits"][(mixer, layers)], backend, shots, label, ideal_simulation=ideal_simulation)
+    return score_quantum_art(res, run, mixer, layers, out_dir, ideal_simulation)
+
+
+def fetch_from_quantum_art(res: dict, backend_name: str, job_id: str, layers: int, out_dir: Path,
+                           ideal_simulation: bool = False, mixer: str = "xy") -> pd.DataFrame:
+    """Score a job that was already submitted (e.g. the wait was interrupted); no resubmission."""
+    backend = qaoa.quantum_art_backend(backend_name)
+    run = qaoa.fetch_quantum_art(backend, job_id)
+    return score_quantum_art(res, run, mixer, layers, out_dir, ideal_simulation)
+
+
+def score_quantum_art(res: dict, run: dict, mixer: str, layers: int, out_dir: Path,
+                      ideal_simulation: bool = False) -> pd.DataFrame:
+    """Score Quantum Art counts against the exact optimum and save them."""
+    from datetime import datetime, timezone
+
+    shots = run["shots"]
     E, opt, feas = res["energies"], res["opt_states"], res["feasible"]
     states, freq = qaoa.counts_to_states(run["counts"])
     best = int(states[np.argmin(E[states])])
@@ -243,10 +258,24 @@ def main(argv=None) -> int:
     ap.add_argument("--qa-mixer", choices=["xy", "x"], default="xy", help="Which QAOA variant to send (default xy).")
     ap.add_argument("--qa-shots", type=int, default=1000)
     ap.add_argument("--qa-ideal", action="store_true", help="Ask Quantum Art for a noiseless (ideal) simulation run.")
+    ap.add_argument("--qa-fetch", metavar="JOB_ID", default=None,
+                    help="Score an already submitted Quantum Art job by its id (needs --quantum-art; no resubmission). "
+                         "Give the same --qa-mixer/--qa-layers/--qa-ideal as the original run.")
     ap.add_argument("--qa-only", action="store_true",
                     help="Only tune the circuit sent to Quantum Art (about 1 minute); its simulator files go to a "
                          "temporary folder so the committed results are not overwritten.")
     a = ap.parse_args(argv)
+    if a.qa_fetch:
+        if not a.quantum_art:
+            ap.error("--qa-fetch needs --quantum-art BACKEND")
+        import tempfile
+
+        # Scoring needs only the QUBO energies and the exact optimum, not the QAOA tuning.
+        res = run({**DEFAULTS, "mixers": []}, Path(tempfile.mkdtemp(prefix="crop_plan_fetch_")))
+        print(fetch_from_quantum_art(res, a.quantum_art, a.qa_fetch, a.qa_layers, a.outdir, a.qa_ideal,
+                                     a.qa_mixer).to_string(index=False))
+        print(f"Quantum Art results written to {Path(a.outdir) / 'quantum_art'}")
+        return 0
     if a.qa_only:
         if not a.quantum_art:
             ap.error("--qa-only needs --quantum-art")

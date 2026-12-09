@@ -161,3 +161,22 @@ def test_server_shot_cap_is_respected_and_recorded(tmp_path, monkeypatch):
     assert df.loc[0, "shots"] == 276 and df.loc[0, "shots_requested"] == 400
     assert (tmp_path / "quantum_art" / "crop_plan_quantum_art_Fake-QA_xy_p1_v1.csv").exists()
     assert qaoa.server_shot_limit("unrelated error") is None
+
+
+class _FetchBackend(_FakeBackend):
+    def status(self, job_id):
+        return "DONE"
+
+    def result(self, job_id, query_timeout=None):
+        return _FakeJob({"001001": 150, "010001": 50}).result()
+
+    def run(self, circuit, **kw):  # must not be called when fetching
+        raise AssertionError("fetch must not resubmit")
+
+
+def test_fetch_scores_an_existing_job_without_resubmitting(tmp_path, monkeypatch):
+    res = run_demo.run({**SMALL, "mixers": []}, tmp_path)   # no QAOA tuning needed for scoring
+    monkeypatch.setattr(qaoa, "quantum_art_backend", lambda name: _FetchBackend())
+    df = run_demo.fetch_from_quantum_art(res, "Fake-QA", "job-xyz", 1, tmp_path, mixer="xy")
+    assert df.loc[0, "job_id"] == "job-xyz" and df.loc[0, "shots"] == 200
+    assert np.isclose(df.loc[0, "share_feasible"], 1.0)
