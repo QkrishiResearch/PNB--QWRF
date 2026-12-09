@@ -1,0 +1,5 @@
+coverage_group,outcome_treatment,record_count,record_share,total_classified_records
+active,outcome_scenario_applies,461,0.46285140562248994,996
+expiring,outcome_scenario_applies_if_loss_before_expiry_claim_needs_verification,28,0.028112449799196786,996
+pending,no_payout_in_any_scenario_coverage_not_yet_active,61,0.06124497991967871,996
+no_active_coverage,no_payout_in_any_scenario,446,0.44779116465863456,996
