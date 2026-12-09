@@ -30,24 +30,24 @@ loan_age_days,SELECTED,block loan_raw
 log_sanction,"candidate, not adopted",block loan_eng
 loan_age_years,"candidate, not adopted",block loan_eng
 insured,SELECTED,block ins_raw
-ins_active,SELECTED,block ins_eng
-ins_days_to_expiry,SELECTED,block ins_eng
+ins_active,"candidate, not adopted",block ins_eng
+ins_days_to_expiry,"candidate, not adopted",block ins_eng
 yield_anomaly_zscore,SELECTED,block yield_raw
 yield_shortfall,"candidate, not adopted",block yield_eng
 yield_surplus,"candidate, not adopted",block yield_eng
 shortfall_x_insured,"candidate, not adopted",block yield_eng
-wx_kharif__rain_sum_z,"candidate, not adopted",block wx_raw
-wx_kharif__longest_dry_z,"candidate, not adopted",block wx_raw
-wx_kharif__max_5day_rain_z,"candidate, not adopted",block wx_raw
-wx_kharif__tmax_mean_z,"candidate, not adopted",block wx_raw
-wx_kharif__tmin_mean_z,"candidate, not adopted",block wx_raw
-wx_kharif__hot_days_z,"candidate, not adopted",block wx_raw
-wx_ne__tmax_mean_z,"candidate, not adopted",block wx_raw
-wx_ne__hot_days_z,"candidate, not adopted",block wx_raw
-wx_annual_crop__rain_sum_z,"candidate, not adopted",block wx_raw
-wx_annual_crop__rainy_days_z,"candidate, not adopted",block wx_raw
-wx_annual_crop__tmax_mean_z,"candidate, not adopted",block wx_raw
-wx_annual_crop__tmin_mean_z,"candidate, not adopted",block wx_raw
+wx_kharif__rain_sum_z,SELECTED,block wx_raw
+wx_kharif__longest_dry_z,SELECTED,block wx_raw
+wx_kharif__max_5day_rain_z,SELECTED,block wx_raw
+wx_kharif__tmax_mean_z,SELECTED,block wx_raw
+wx_kharif__tmin_mean_z,SELECTED,block wx_raw
+wx_kharif__hot_days_z,SELECTED,block wx_raw
+wx_ne__tmax_mean_z,SELECTED,block wx_raw
+wx_ne__hot_days_z,SELECTED,block wx_raw
+wx_annual_crop__rain_sum_z,SELECTED,block wx_raw
+wx_annual_crop__rainy_days_z,SELECTED,block wx_raw
+wx_annual_crop__tmax_mean_z,SELECTED,block wx_raw
+wx_annual_crop__tmin_mean_z,SELECTED,block wx_raw
 heat_idx_kharif,"candidate, not adopted",block wx_comp
 rain_deficit_kharif,"candidate, not adopted",block wx_comp
 wet_extreme_kharif,"candidate, not adopted",block wx_comp

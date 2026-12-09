@@ -1,4 +1,4 @@
 feature_a,feature_b,spearman
-rain_deficit_kharif,crop_win_rain_z,-0.9534877684410632
-heat_idx_kharif,ne_heat_idx,-0.7312055818805244
+rain_deficit_kharif,crop_win_rain_z,-0.9543268384649143
 ins_expired,ins_days_to_expiry,-0.7156132327449307
+heat_idx_kharif,crop_win_tmax_z,0.7113488827264096

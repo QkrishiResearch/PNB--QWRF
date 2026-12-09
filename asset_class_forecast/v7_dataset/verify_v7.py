@@ -24,7 +24,7 @@ WORKSPACE_ROOT = V7_DIR.parents[1]
 if str(V7_DIR) not in sys.path:
     sys.path.insert(0, str(V7_DIR))
 
-from build_v7_anomalies import CROP_LONG_PATH, V6_CONFIG_PATH, compute_group_anomalies  # noqa: E402
+from build_v7_anomalies import CROP_LONG_PATH, V6_CONFIG_PATH, compute_v7_anomalies  # noqa: E402
 
 
 def _verify_anomaly_mutation_invariance(wx_orig: pd.DataFrame, yd_orig: pd.DataFrame) -> None:
@@ -39,13 +39,8 @@ def _verify_anomaly_mutation_invariance(wx_orig: pd.DataFrame, yd_orig: pd.DataF
         cl.loc[tamper, col] = cl.loc[tamper, col] * 100.0 + 999.0
     cl.loc[tamper, "yield_kg_per_ha"] = cl.loc[tamper, "yield_kg_per_ha"] * 50.0 + 5000.0
 
-    wx_dedup = cl[["district_code", "district_name", "year", *weather_cols]].drop_duplicates()
-    wx_parts = []
-    for col in weather_cols:
-        p = compute_group_anomalies(wx_dedup, ["district_code", "district_name"], col)
-        p["weather_feature"] = col
-        wx_parts.append(p)
-    wx_tampered = pd.concat(wx_parts, ignore_index=True)
+    # Recompute with the exact v7 method (including the pooled-std floor, Issue #94).
+    wx_tampered, yd_tampered = compute_v7_anomalies(cl, weather_cols)
 
     tr_orig_wx = wx_orig[wx_orig["year"].isin([2015, 2016, 2017])].sort_values(
         ["weather_feature", "district_code", "year"]
@@ -56,18 +51,6 @@ def _verify_anomaly_mutation_invariance(wx_orig: pd.DataFrame, yd_orig: pd.DataF
     assert np.allclose(tr_orig_wx["anomaly_z"], tr_tamp_wx["anomaly_z"], equal_nan=True), (
         "MUTATION TEST FAILED: 2018-2019 weather tampering changed 2015-2017 train z-scores!"
     )
-
-    inc = cl[cl["modelling_role"] == "include"].copy()
-    inc["eligible_for_baseline"] = (
-        inc["yield_kg_per_ha"].notna()
-        & np.isfinite(inc["yield_kg_per_ha"])
-        & (inc["yield_kg_per_ha"] > 0.0)
-        & (~inc["flag_nan_filled_with_zero"].fillna(False).astype(bool))
-        & (~inc["flag_positive_area_zero_production"].fillna(False).astype(bool))
-    )
-    yd_tampered = compute_group_anomalies(
-        inc, ["district_code", "district_name", "crop"], "yield_kg_per_ha", eligible_col="eligible_for_baseline"
-    ).rename(columns={"anomaly_z": "yield_anomaly_zscore"})
 
     tr_orig_yd = yd_orig[yd_orig["year"].isin([2015, 2016, 2017])].sort_values(
         ["district_code", "crop", "year"]
