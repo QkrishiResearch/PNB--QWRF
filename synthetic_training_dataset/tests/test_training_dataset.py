@@ -83,7 +83,17 @@ def test_split_sizes_close_to_config(built) -> None:
     frame, _ = built
     counts = frame["snapshot_year"].value_counts()
     for snap in CFG["snapshots"]:
+        # default (stratified) assignment stays within a few accounts of config
         assert abs(counts[snap["year"]] - snap["accounts"]) <= 15
+
+
+def test_exact_snapshot_totals_opt_in(inputs) -> None:
+    reference, weather, crops, zones = inputs
+    cfg = dict(CFG, exact_snapshot_totals=True)
+    frame, _ = build_dataset(cfg, BASE, reference, CODES, weather, crops, zones)
+    counts = frame["snapshot_year"].value_counts()
+    for snap in cfg["snapshots"]:
+        assert counts[snap["year"]] == snap["accounts"]
 
 
 def test_deterministic(inputs) -> None:
@@ -360,3 +370,20 @@ def test_v5_pnb_layout_files_have_20_fields_plus_3_insurance_fields(tmp_path) ->
         assert cols == list(OUTPUT_COLUMNS) + [
             "crop_insurance_available", "insurance_start_date", "insurance_end_date"]
         assert len(cols) == 23
+
+
+def test_exact_snapshot_totals_impossible_case_fails_fast() -> None:
+    """Even-sized customers cannot fill odd year totals: raise quickly, never spin."""
+    import time
+
+    from generate_training_dataset import assign_snapshots
+
+    # 1000 customers x 2 accounts. The previous loop took about 12 s here before raising
+    # (and grows with portfolio size); the cycle check raises in milliseconds.
+    customers = [f"C{i}" for i in range(1000) for _ in range(2)]
+    frame = pd.DataFrame({"customer ID": customers, "_district": "D1"})
+    snapshots = [{"year": 2015, "accounts": 999}, {"year": 2016, "accounts": 1001}]
+    start = time.monotonic()
+    with pytest.raises(ValueError, match="could not satisfy configured total"):
+        assign_snapshots(frame, snapshots, np.random.default_rng(0), exact_totals=True)
+    assert time.monotonic() - start < 2.0

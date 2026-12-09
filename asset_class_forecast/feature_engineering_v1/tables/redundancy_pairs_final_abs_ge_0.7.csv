@@ -1,0 +1,7 @@
+feature_a,feature_b,spearman
+wx_kharif__longest_dry_z,wx_annual_crop__rainy_days_z,-0.8596492276190248
+wx_ne__tmax_mean_z,wx_annual_crop__rain_sum_z,-0.8350473576069023
+wx_kharif__tmax_mean_z,wx_kharif__tmin_mean_z,0.8275378299596248
+wx_annual_crop__rainy_days_z,wx_annual_crop__tmax_mean_z,-0.7753541033282048
+wx_kharif__longest_dry_z,wx_annual_crop__tmax_mean_z,0.732605883289034
+wx_ne__tmax_mean_z,wx_annual_crop__rainy_days_z,-0.720802610406382

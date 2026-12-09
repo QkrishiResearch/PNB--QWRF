@@ -1,0 +1,208 @@
+{
+  "config_version": "6.0",
+  "dataset_version": "v6",
+  "label": "SYNTHETIC - not PNB data",
+  "seed": 2026,
+  "base_config": "../../github_repo/synthetic_portfolio/synthetic_config_v1.json",
+  "total_accounts": 11000,
+  "anomaly_method": "loyo",
+  "snapshots": [
+    {"year": 2015, "split": "train", "accounts": 3333},
+    {"year": 2016, "split": "train", "accounts": 3334},
+    {"year": 2017, "split": "train", "accounts": 3333},
+    {"year": 2018, "split": "test", "accounts": 500},
+    {"year": 2019, "split": "test", "accounts": 500}
+  ],
+  "reporting_month_day": "10-31",
+  "open_date_start": "2015-01-01",
+  "min_account_age_days": 90,
+  "allowed_agri_sectors": ["Crop Production"],
+  "include_synthetic_flag": false,
+  "rank_within_snapshot_year": true,
+  "pnb_layout_includes_insurance": true,
+  "insurance_output_fields": [
+    "crop_insurance_available",
+    "insurance_start_date",
+    "insurance_end_date"
+  ],
+  "asset_class_percent_override": {
+    "Standard": 30,
+    "SMA 0": 20,
+    "SMA 1": 18,
+    "SMA 2": 16,
+    "NPA": 16
+  },
+  "product_mix_percent_override": [
+    {
+      "scheme code": "KCC02",
+      "facility type": "Kisan Credit Card",
+      "agri sector": "Crop Production",
+      "weight": 100
+    }
+  ],
+  "crop_allocation": {
+    "method": "district_top4_individual_area_weighted",
+    "area_reference_years": [2015, 2016, 2017],
+    "top_k": 4
+  },
+  "weather_feature_columns": [
+    "kharif__rain_sum",
+    "kharif__longest_dry",
+    "kharif__max_5day_rain",
+    "kharif__tmax_mean",
+    "kharif__tmin_mean",
+    "kharif__hot_days",
+    "ne__tmax_mean",
+    "ne__hot_days",
+    "annual_crop__rain_sum",
+    "annual_crop__rainy_days",
+    "annual_crop__tmax_mean",
+    "annual_crop__tmin_mean"
+  ],
+  "crop_weather_stress_rules": {
+    "groundnut": {
+      "sensitivity": 1.25,
+      "weights": {
+        "kharif__rain_sum": -0.55,
+        "kharif__longest_dry": 0.55,
+        "kharif__tmax_mean": 0.30
+      }
+    },
+    "chickpea": {
+      "sensitivity": 1.25,
+      "weights": {
+        "ne__tmax_mean": 0.60,
+        "ne__hot_days": 0.60,
+        "kharif__rain_sum": -0.10
+      }
+    },
+    "cotton": {
+      "sensitivity": 1.20,
+      "weights": {
+        "kharif__tmax_mean": 0.65,
+        "kharif__longest_dry": 0.25,
+        "kharif__rain_sum": -0.20
+      }
+    },
+    "maize": {
+      "sensitivity": 1.10,
+      "weights": {
+        "kharif__tmax_mean": 0.45,
+        "kharif__longest_dry": 0.45,
+        "kharif__hot_days": 0.25
+      }
+    },
+    "rice": {
+      "sensitivity": 0.65,
+      "weights": {
+        "kharif__tmax_mean": 0.40,
+        "kharif__tmin_mean": 0.20,
+        "kharif__max_5day_rain": 0.25,
+        "kharif__rain_sum": -0.15
+      }
+    },
+    "sugarcane": {
+      "sensitivity": 0.80,
+      "weights": {
+        "annual_crop__rainy_days": -0.40,
+        "annual_crop__rain_sum": -0.25,
+        "annual_crop__tmax_mean": 0.35
+      }
+    },
+    "pigeonpea": {
+      "sensitivity": 1.00,
+      "weights": {
+        "kharif__longest_dry": 0.35,
+        "kharif__rain_sum": -0.35,
+        "kharif__max_5day_rain": 0.20,
+        "kharif__tmax_mean": 0.20
+      }
+    },
+    "finger_millet": {
+      "sensitivity": 1.00,
+      "weights": {
+        "kharif__rain_sum": -0.35,
+        "kharif__max_5day_rain": 0.35,
+        "kharif__longest_dry": 0.30
+      }
+    },
+    "sesamum": {
+      "sensitivity": 1.00,
+      "weights": {
+        "kharif__longest_dry": 0.35,
+        "kharif__max_5day_rain": 0.35,
+        "kharif__tmax_mean": 0.25
+      }
+    },
+    "pearl_millet": {
+      "sensitivity": 1.00,
+      "weights": {
+        "kharif__rain_sum": -0.45,
+        "kharif__longest_dry": 0.35,
+        "kharif__tmax_mean": 0.20
+      }
+    },
+    "rabi_sorghum": {
+      "sensitivity": 1.00,
+      "weights": {
+        "ne__tmax_mean": 0.50,
+        "ne__hot_days": 0.40,
+        "kharif__rain_sum": -0.10
+      }
+    },
+    "sunflower": {
+      "sensitivity": 1.00,
+      "weights": {
+        "kharif__tmax_mean": 0.45,
+        "kharif__hot_days": 0.35,
+        "kharif__longest_dry": 0.20
+      }
+    }
+  },
+  "anomaly_z_clip": 3.0,
+  "sector_weather_sensitivity": {
+    "Crop Production": 1.0
+  },
+  "insurance": {
+    "availability_probability": {
+      "Crop Production": 0.70
+    },
+    "status_percent": {
+      "Active": 70,
+      "Expired": 22,
+      "Pending": 8
+    },
+    "term_days": 364,
+    "pending_start_within_days": 45,
+    "minimal": true
+  },
+  "risk_score": {
+    "weather": 0.90,
+    "yield_shortfall": 0.40,
+    "uninsured_agri": 0.50,
+    "expired_policy": 0.40,
+    "coverage_shortfall": 0.0,
+    "log_sanction": 0.15,
+    "interest_rate": 0.20,
+    "account_age": 0.10,
+    "noise_sd": 0.25
+  },
+  "split_rule": "out-of-time: train 2015-2017, test 2018-2019; every date inside 2015-2019",
+  "date_window": {
+    "start": "2015-01-01",
+    "end": "2019-12-31"
+  },
+  "drop_columns": [
+    "insurance_days_to_expiry",
+    "insurance_coverage_ratio"
+  ],
+  "extra_given_names": [
+    "Aditya", "Bhargav", "Chaitanya", "Deepak", "Eswar",
+    "Ganesh", "Harish", "Jagadish", "Kalyan", "Lokesh",
+    "Manoj", "Nikhil", "Praveen", "Raghav", "Sandeep"
+  ],
+  "extra_surnames": [
+    "Babu", "Chary", "Goud", "Gupta", "Iyer",
+    "Joshi", "Kulkarni", "Murthy", "Prasad", "Sarma"
+  ]
+}

@@ -1,0 +1,28 @@
+section,key,value
+meta,label,SYNTHETIC - not PNB data
+meta,dataset_version,v7
+meta,anomaly_protocol,train_only_loyo_2015_2017__forward_chaining_2018_2019
+meta,seed,2026
+meta,base_config_sha256,cf107a3b60fecb634f63c11e1474aa03e8edd6bb8e43de386d34b4931ef9f62b
+meta,rows,11000
+meta,n_features_weather_windows,12
+meta,signal_variance_share,0.9655
+meta,noise_sd,0.25
+file_sha256,synthetic_training_v7_train.csv,e0466d44327ab882103a3125e5154f02dc3b5d2f901a35a06fe21b1cca4ca589
+file_sha256,synthetic_training_v7_test.csv,14b7422c88ce1fcb7552ba6e24d5a00c582ddccd058e6b6deb139644e3475bcd
+rows_by_split,train,10004
+rows_by_split,test,996
+crop_counts,chickpea,1137
+crop_counts,finger_millet,103
+crop_counts,groundnut,1685
+crop_counts,maize,587
+crop_counts,pearl_millet,49
+crop_counts,pigeonpea,700
+crop_counts,rice,6271
+crop_counts,sesamum,54
+crop_counts,sugarcane,414
+asset_class_all,Standard,3299
+asset_class_all,SMA 0,2198
+asset_class_all,SMA 1,1981
+asset_class_all,NPA,1761
+asset_class_all,SMA 2,1761

@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "provenance": "synthetic_assumption",
+  "description": "Issue #74 (R3/R4) Exposure-at-Risk parameters. All mitigation and shortfall-uplift parameters are documented synthetic assumptions (not empirically calibrated to PNB claims or LGD).",
+  "m3_model": "XGBoost",
+  "insurance_30day_window_days": 30,
+  "shortfall_uplift": {
+    "provenance": "synthetic_assumption",
+    "formula": "gross_rate = min(1, p + k_shortfall * shortfall_share); shortfall adds on top of the M6 stress probability and never lowers it",
+    "k_shortfall": 0.30
+  },
+  "insurance_frictions": {
+    "provenance": "synthetic_assumption",
+    "exclusion_rate": 0.15,
+    "deductible_share": 0.10,
+    "basis_risk_factor": 0.20,
+    "payout_delay_penalty": 0.10
+  },
+  "status_offset_scales": {
+    "provenance": "synthetic_assumption",
+    "insured_active": 1.00,
+    "expiring_within_30_days": 0.50,
+    "pending": 0.00,
+    "expired": 0.00,
+    "uninsured": 0.00
+  },
+  "uncertainty_caveat": "Issue #50 default 80% prediction intervals undercover overall (73-76% empirical coverage); #51 scenario ranges are exploratory."
+}

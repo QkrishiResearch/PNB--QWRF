@@ -157,7 +157,7 @@ def test_verifier_rejects_product_mix_distortion(
     )
 
 
-def test_avoided_name_is_never_accepted_after_retries() -> None:
+def test_avoided_name_is_never_reused() -> None:
     cfg = {
         "customers_with_two_accounts_percent": 0,
         "place_name_lists": {
@@ -172,7 +172,10 @@ def test_avoided_name_is_never_accepted_after_retries() -> None:
         },
     }
 
-    with pytest.raises(ValueError, match="after 100 attempts"):
+    # The only base combination is avoided. A suffixed variant such as
+    # "Ravi Kumar B" is still that name, so generation must fail clearly
+    # instead of reusing it.
+    with pytest.raises(ValueError, match="unique customer name"):
         _build_customers(
             np.random.default_rng(1),
             cfg,
@@ -186,7 +189,26 @@ def test_avoided_name_is_never_accepted_after_retries() -> None:
         )
 
 
-def test_duplicate_generated_name_is_rejected() -> None:
+def test_avoided_name_not_reused_when_alternatives_exist() -> None:
+    cfg = {
+        "customers_with_two_accounts_percent": 0,
+        "place_name_lists": {
+            "given_names": ["Ravi", "Sita"],
+            "surnames": ["Kumar"],
+            "house": ["Green House"],
+            "area": ["Main Road"],
+            "locality": ["Central Area"],
+        },
+        "city_of_district": {"Test District": "Test City"},
+    }
+    customers, _ = _build_customers(
+        np.random.default_rng(1), cfg, "Test District", 1,
+        ["500001"], ["BR1"], ["Test Branch"], [1], {"ravi kumar"},
+    )
+    assert not customers[0]["customer name"].casefold().startswith("ravi kumar")
+
+
+def test_exhausted_name_pool_raises_clear_error() -> None:
     cfg = {
         "customers_with_two_accounts_percent": 0,
         "place_name_lists": {
@@ -201,15 +223,94 @@ def test_duplicate_generated_name_is_rejected() -> None:
         },
     }
 
-    with pytest.raises(ValueError, match="after 100 attempts"):
+    # Base 1x1 plus 10 deterministic suffixes = 10 max synthetic combinations.
+    # Avoid them all to force a clear exhaustion error.
+    avoid = {f"Ravi Kumar{s}".strip().casefold() for s in ["", " B", " C", " D", " E", " F", " G", " H", " J", " K"]}
+    with pytest.raises(ValueError, match="Unable to generate a unique customer name"):
         _build_customers(
             np.random.default_rng(1),
             cfg,
             "Test District",
-            2,
+            1,
             ["500001"],
             ["BR1"],
             ["Test Branch"],
-            [1, 2],
+            [1],
+            avoid,
+        )
+
+
+def test_name_pool_expands_for_large_district_deterministically() -> None:
+    cfg = {
+        "customers_with_two_accounts_percent": 0,
+        "place_name_lists": {
+            "given_names": ["Ravi", "Sita"],
+            "surnames": ["Kumar", "Rao"],
+            "house": ["Green House"],
+            "area": ["Main Road"],
+            "locality": ["Central Area"],
+        },
+        "city_of_district": {
+            "Test District": "Test City",
+        },
+    }
+
+    customers_a, _ = _build_customers(
+        np.random.default_rng(42),
+        cfg,
+        "Test District",
+        10,
+        ["500001"],
+        ["BR1"],
+        ["Test Branch"],
+        list(range(1, 11)),
+        set(),
+    )
+    customers_b, _ = _build_customers(
+        np.random.default_rng(42),
+        cfg,
+        "Test District",
+        10,
+        ["500001"],
+        ["BR1"],
+        ["Test Branch"],
+        list(range(1, 11)),
+        set(),
+    )
+
+    names_a = [c["customer name"] for c in customers_a]
+    names_b = [c["customer name"] for c in customers_b]
+    assert names_a == names_b
+    assert len(names_a) == len({n.casefold() for n in names_a}) == 10
+    # More than 2x2 base combinations requires deterministic expansion.
+    assert any(len(name.split()) >= 3 for name in names_a)
+
+
+def test_exhausted_name_combinations_raise_clear_error() -> None:
+    cfg = {
+        "customers_with_two_accounts_percent": 0,
+        "place_name_lists": {
+            "given_names": ["Ravi"],
+            "surnames": ["Kumar"],
+            "house": ["Green House"],
+            "area": ["Main Road"],
+            "locality": ["Central Area"],
+        },
+        "city_of_district": {
+            "Test District": "Test City",
+        },
+    }
+
+    # 1x1x1 middle-expanded space * 10 suffixes = 10 max combinations.
+    with pytest.raises(ValueError, match="only 10 synthetic combinations are available"):
+        _build_customers(
+            np.random.default_rng(1),
+            cfg,
+            "Test District",
+            11,
+            ["500001"],
+            ["BR1"],
+            ["Test Branch"],
+            list(range(1, 12)),
             set(),
         )

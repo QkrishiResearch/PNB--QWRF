@@ -381,6 +381,28 @@ def aggregate_exposure(
         )
 
     # ------------------------------------------------------------------
+    # Output: account-level exposure for downstream risk modelling (R5)
+    # ------------------------------------------------------------------
+    account_exposure_columns = [
+        "account_ref",
+        "district",
+        "agri sector",
+        "branch ID",
+        "exposure_balance_outstanding",
+    ]
+
+    account_exposure = (
+        agg_df[account_exposure_columns].copy()
+        if not agg_df.empty
+        else pd.DataFrame(columns=account_exposure_columns)
+    )
+
+    account_exposure.to_csv(
+        output_dir / "exposure_by_account_v1.csv",
+        index=False,
+    )
+
+    # ------------------------------------------------------------------
     # Aggregate exposure by (district, agri sector, branch ID)
     # ------------------------------------------------------------------
     if not agg_df.empty:
