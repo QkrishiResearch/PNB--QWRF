@@ -1,0 +1,4 @@
+mixer,layers_p,label,simulator,approximation_ratio_valid_plans,prob_optimal,prob_feasible,random_guess_prob_optimal,most_likely_plan_prob,most_likely_plan_is_optimal,aer_shots,aer_share_optimal,aer_best_shot_is_optimal,circuit_depth,two_qubit_gates,betas,gammas
+xy,1,"ILLUSTRATIVE: yield risk under design weather scenarios, income not modelled, not advice; reviewer-only",qiskit_aer,0.926348,0.224331,1.0,0.0064,0.224331,True,1000,0.23,True,130,374,[0.729913],[0.019828]
+xy,2,"ILLUSTRATIVE: yield risk under design weather scenarios, income not modelled, not advice; reviewer-only",qiskit_aer,0.9377,0.245805,1.0,0.0064,0.411244,False,1000,0.245,True,163,644,"[0.750182, -0.17151]","[0.262993, 0.635648]"
+xy,3,"ILLUSTRATIVE: yield risk under design weather scenarios, income not modelled, not advice; reviewer-only",qiskit_aer,0.938297,0.263841,1.0,0.0064,0.42963,False,1000,0.264,True,196,914,"[0.787426, -0.078446, -0.1269]","[0.132611, 0.312312, 0.680081]"

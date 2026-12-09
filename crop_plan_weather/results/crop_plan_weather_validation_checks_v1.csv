@@ -1,0 +1,16 @@
+check,passed
+one weather row per district-year,True
+"cyclone excluded (no anomaly target), used weights sum to 1",True
+every scenario has 10 analogues,True
+every crop seen in >= 5 analogues per scenario,True
+downsides non-negative and M positive semidefinite,True
+brute force optimum is feasible (one-hot),True
+feasible-plan enumeration agrees with 2^n brute force,True
+penalty safe: every infeasible energy > every feasible energy,True
+Ising Hamiltonian reproduces QUBO energies (64 random states),True
+QAOA xy p=1 probabilities sum to 1,True
+QAOA xy p=1 keeps every state a valid plan,True
+QAOA xy p=2 probabilities sum to 1,True
+QAOA xy p=2 keeps every state a valid plan,True
+QAOA xy p=3 probabilities sum to 1,True
+QAOA xy p=3 keeps every state a valid plan,True
