@@ -199,6 +199,9 @@ def test_pipeline_ear_invariants(pipeline_run):
     bal = ear["balance_outstanding"]
     for tag in ("low", "point", "high"):
         assert (ear[f"gross_ear_{tag}"] <= bal + 0.01).all()
+        # Shortfall is added on top of stress, so it can never lower EaR below balance x p.
+        assert (ear[f"gross_ear_{tag}"] >= ear["credit_ear"] - 0.01).all()
+        assert (ear[f"net_ear_{tag}"] >= ear["net_credit_ear"] - 0.01).all()
         assert (ear[f"net_ear_{tag}"] <= ear[f"gross_ear_{tag}"] + 0.01).all()
         assert (ear[f"net_ear_{tag}"] > 0).all()
     for col in ("shortfall_low_risk", "shortfall_point", "shortfall_high_risk"):
@@ -287,3 +290,22 @@ def test_insurance_window_other_than_30_is_rejected(tmp_path):
     path.write_text(json.dumps(cfg), encoding="utf-8")
     with pytest.raises(ValueError, match="only 30 is supported"):
         load_ear_config(path)
+
+
+def test_gross_rate_is_stress_plus_shortfall_uplift(pipeline_run):
+    ear = pipeline_run["ear"]
+    k = float(load_ear_config()["shortfall_uplift"]["k_shortfall"])
+    expected = ear["balance_outstanding"] * np.minimum(1.0, ear["p_stress_m6"] + k * ear["shortfall_point"])
+    # shortfall_point is stored rounded to 6 decimals, so allow balance x 1e-6 of slack.
+    np.testing.assert_allclose(ear["gross_ear_point"], expected, rtol=1e-5, atol=0.01)
+
+
+def test_shortfall_uplift_out_of_range_is_rejected(tmp_path):
+    import json
+    for bad in (-0.1, 1.5):
+        cfg = load_ear_config()
+        cfg["shortfall_uplift"]["k_shortfall"] = bad
+        path = tmp_path / "cfg.json"
+        path.write_text(json.dumps(cfg), encoding="utf-8")
+        with pytest.raises(ValueError, match="k_shortfall"):
+            load_ear_config(path)

@@ -36,10 +36,14 @@ For each account that R1 does not exclude:
   - `baseline = predicted_area_1000_ha × baseline_mean_kg_per_ha / 1000` (normal yield on the **forecast** area). The realised target-year area `area_1000_ha` is deliberately not used, because it is outcome data.
   - Computed three times: against the point forecast, the scenario-range high bound (`shortfall_low_risk`) and the scenario-range low bound (`shortfall_high_risk`). #51 low bounds can be negative production, which is why the share is clipped at 1.
 - **Credit EaR**: `credit_ear = balance × p`.
-- **Gross EaR** (low, point, high): `balance × min(1, 0.7·p + 0.3·shortfall)`.
+- **Gross EaR** (low, point, high): `balance × min(1, p + k·shortfall)`, with `k = 0.30` (`shortfall_uplift.k_shortfall`). The production shortfall is **added on top of** the stress probability.
 - **Net EaR**: gross EaR × the insurance residual factor for the account's R2 status.
 
-**How to read the gross and net figures.** The 0.7/0.3 blend is a weighted index of a probability and a production-shortfall share. It is **not** a probability and **not** an expected loss. When the forecast shows no shortfall (true for 956 of 996 accounts at the point forecast), the blend gives `0.7·p`, so gross EaR comes out **below** credit EaR (₹15.2 crore vs ₹21.7 crore). The blend weights need agreement with PNB before these figures are used for decisions.
+**How to read the gross and net figures.** `p + k·shortfall` is a stress probability raised by a forecast production shortfall. It is a scenario-adjusted exposure index, **not** a calibrated probability and **not** an expected loss.
+- Because the shortfall only adds, gross EaR is never below credit EaR (`balance × p`). When the forecast shows no shortfall, the two are equal; this is true for 956 of 996 accounts at the point forecast.
+- `k = 0.30` means a 100% production loss would add 30 percentage points to the stress rate. It is a synthetic assumption that needs PNB agreement.
+- **Possible double counting:** M6 already uses the realised `yield_anomaly_zscore` as a feature, so part of the weather effect may be in `p` already.
+- This replaces an earlier `0.7·p + 0.3·shortfall` blend. That blend pulled EaR *below* `balance × p` whenever there was no shortfall.
 
 **Insurance residual factor.** Insurance never removes credit risk. `rho_active = (1 − 0.15)(1 − 0.10)(1 − 0.20)(1 − 0.10) = 0.5508`, so an `insured_active` account keeps a residual factor of 0.4492. `expiring_within_30_days` keeps 0.7246. `pending`, `expired` and `uninsured` keep 1.0. **Assumption:** cover is applied to the whole balance, because the data has no insured amount. Insurance adequacy cannot be assessed.
 
@@ -71,7 +75,8 @@ Current totals (996 accounts, 13 districts, 185 branches; all 9 reconciliation c
 | Balance outstanding (= R1 total) | 614,273,812 |
 | Credit EaR (`balance × p`) | 217,279,573 |
 | Net credit EaR | 161,674,845 |
-| Net EaR low / point / high | 113,172,392 / 113,211,276 / 155,665,138 |
+| Gross EaR low / point / high | 217,279,573 / 217,326,158 / 275,916,150 |
+| Net EaR low / point / high | 161,674,845 / 161,713,730 / 204,167,592 |
 
 `account_ref` values depend on the pseudonym key in use, so they differ between machines with different keys. All other values are deterministic.
 
@@ -100,7 +105,7 @@ R1/R2 intermediate files are written to `risk_ear/staging_r1_r2/`, which is git-
 ## 5. Limitations
 
 - Synthetic portfolio and synthetic asset-class labels: M6 recovers the generator's rule, so `p` is not evidence of real-world skill.
-- The blend weights, insurance frictions and status scales are assumptions.
+- The shortfall uplift `k`, insurance frictions and status scales are assumptions.
 - M3 forecasts are district × crop. Every account with the same district, crop and year gets the same shortfall.
 - Association, not causation: a production shortfall does not establish that a given loan will default.
 - The C1–C4 scenario engine (#76) is not yet used. Scenario-adjusted EaR comes later.

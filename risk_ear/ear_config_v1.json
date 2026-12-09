@@ -1,13 +1,13 @@
 {
   "version": "1.0.0",
   "provenance": "synthetic_assumption",
-  "description": "Issue #74 (R3/R4) Exposure-at-Risk parameters. All mitigation and blending weights are documented synthetic assumptions (not empirically calibrated to PNB claims or LGD).",
+  "description": "Issue #74 (R3/R4) Exposure-at-Risk parameters. All mitigation and shortfall-uplift parameters are documented synthetic assumptions (not empirically calibrated to PNB claims or LGD).",
   "m3_model": "XGBoost",
   "insurance_30day_window_days": 30,
-  "shortfall_blend_weights": {
+  "shortfall_uplift": {
     "provenance": "synthetic_assumption",
-    "w_stress": 0.70,
-    "w_shortfall": 0.30
+    "formula": "gross_rate = min(1, p + k_shortfall * shortfall_share); shortfall adds on top of the M6 stress probability and never lowers it",
+    "k_shortfall": 0.30
   },
   "insurance_frictions": {
     "provenance": "synthetic_assumption",

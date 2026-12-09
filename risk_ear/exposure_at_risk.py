@@ -30,11 +30,9 @@ from risk_ear.inputs_loader import UpstreamInputBundle, load_upstream_inputs  # 
 def load_ear_config(config_path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
     """Load and validate synthetic EaR configuration parameters."""
     cfg = json.loads(Path(config_path).read_text(encoding="utf-8"))
-    weights = cfg["shortfall_blend_weights"]
-    w_stress = float(weights["w_stress"])
-    w_short = float(weights["w_shortfall"])
-    if w_stress < 0.0 or w_short < 0.0 or abs((w_stress + w_short) - 1.0) > 1e-9:
-        raise ValueError(f"w_stress ({w_stress}) and w_shortfall ({w_short}) must be >= 0 and sum to 1.0.")
+    k_short = float(cfg["shortfall_uplift"]["k_shortfall"])
+    if not (0.0 <= k_short <= 1.0):
+        raise ValueError(f"shortfall_uplift.k_shortfall={k_short} must be in [0.0, 1.0].")
 
     frictions = cfg["insurance_frictions"]
     for name in ("exclusion_rate", "deductible_share", "basis_risk_factor", "payout_delay_penalty"):
@@ -103,8 +101,7 @@ def compute_exposure_at_risk(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     _, residual_map = compute_residual_factors(cfg)
-    w_stress = float(cfg["shortfall_blend_weights"]["w_stress"])
-    w_short = float(cfg["shortfall_blend_weights"]["w_shortfall"])
+    k_short = float(cfg["shortfall_uplift"]["k_shortfall"])
 
     # 1. Valid R1 accounts (exclude any R1-flagged accounts)
     excluded_refs = set(bundle.r1_exclusions["account_ref"].astype(str))
@@ -175,7 +172,8 @@ def compute_exposure_at_risk(
     p_m6 = accounts["p_stress_m6"]
     accounts["credit_ear"] = bal * p_m6
     for tag, s_col in [("low", "shortfall_low_risk"), ("point", "shortfall_point"), ("high", "shortfall_high_risk")]:
-        rate = np.minimum(1.0, w_stress * p_m6 + w_short * accounts[s_col])
+        # Shortfall adds on top of the stress probability: rate >= p, so gross EaR >= credit EaR.
+        rate = np.minimum(1.0, p_m6 + k_short * accounts[s_col])
         accounts[f"gross_ear_{tag}"] = np.where(accounts[s_col].notna(), bal * rate, np.nan)
 
     # 7. Insurance residual factor (never zero) & Net EaR
