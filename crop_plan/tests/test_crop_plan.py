@@ -1,0 +1,136 @@
+"""Tests for the Problem B crop-plan QAOA demonstration (Issue #98)."""
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+pytest.importorskip("qiskit")
+pytest.importorskip("qiskit_aer")
+
+from crop_plan import inputs, qaoa, qubo, run_demo  # noqa: E402
+
+SMALL = {**run_demo.DEFAULTS, "n_crops": 3, "n_blocks": 2, "layers": [1], "grid": 3, "maxiter": 30,
+         "shots": 200, "mu_sweep": [0.0, 1.0]}
+
+
+def _toy():
+    sigma = np.array([[0.04, 0.01, 0.0], [0.01, 0.09, 0.02], [0.0, 0.02, 0.01]])
+    h = np.array([0.6, 0.3, 0.1])
+    return sigma, h
+
+
+def test_no_imputation_crops_with_missing_years_are_ineligible():
+    elig = inputs.eligibility_table(inputs.load_crop_long())
+    bad = elig[elig["years_with_usable_yield"] < elig["years_total"]]
+    assert len(bad) > 0 and not bad["eligible"].any()
+    assert bad["eligibility_reason"].str.contains("not filled").all()
+
+
+def test_relative_yields_refuse_missing_values():
+    inc = inputs.load_crop_long()
+    elig = inputs.eligibility_table(inc)
+    row = elig[~elig["eligible"]].iloc[0]
+    with pytest.raises(ValueError, match="nothing is filled"):
+        inputs.relative_yields(inc, int(row["district_code"]), [row["crop"]])
+
+
+def test_penalty_makes_every_infeasible_assignment_worse():
+    sigma, h = _toy()
+    full, obj, P = qubo.build_qubo(sigma, h, 1.0, 2, ["a", "b", "c"])
+    E = qubo.energies(full)
+    feas = np.array([qubo.is_feasible(s, 2, 3) for s in range(2 ** full.n)])
+    assert E[~feas].min() > E[feas].max()
+    # Feasible energies equal the plan objective (penalty is zero on valid plans).
+    for s in np.flatnonzero(feas):
+        counts = qubo.shares(int(s), 2, 3) * 2
+        assert np.isclose(E[s], qubo.plan_objective(counts, sigma, h, 1.0, 2))
+
+
+def test_ising_mapping_reproduces_qubo_energies():
+    from qiskit.quantum_info import Statevector
+
+    sigma, h = _toy()
+    full, _, _ = qubo.build_qubo(sigma, h, 0.5, 2, ["a", "b", "c"])
+    op, offset = qaoa.qubo_to_ising(full)
+    E = qubo.energies(full)
+    for s in range(2 ** full.n):
+        assert np.isclose(float(np.real(Statevector.from_int(s, 2 ** full.n).expectation_value(op))) + offset, E[s])
+
+
+def test_xy_ansatz_only_produces_valid_plans():
+    sigma, h = _toy()
+    full, _, _ = qubo.build_qubo(sigma, h, 1.0, 2, ["a", "b", "c"])
+    op, _ = qaoa.qubo_to_ising(full)
+    circ = qaoa.ansatz(op, 1, "xy", 2, 3)
+    probs = qaoa.ideal_probabilities(qaoa.bound_circuit(circ, [0.7], [1.3]))
+    feas = np.array([qubo.is_feasible(s, 2, 3) for s in range(2 ** 6)])
+    assert probs[~feas].sum() < 1e-9 and np.isclose(probs.sum(), 1.0)
+
+
+def test_small_pipeline_end_to_end(tmp_path):
+    res = run_demo.run(SMALL, tmp_path)
+    assert res["checks"]["passed"].all()
+    q = res["qaoa"].set_index("mixer")
+    assert q.loc["xy", "prob_feasible"] > 0.999
+    assert q.loc["xy", "prob_optimal"] > q.loc["xy", "random_guess_prob_optimal"]
+    cand = pd.read_csv(tmp_path / "crop_plan_candidates_v1.csv")
+    shares = cand.filter(like="share__")
+    assert np.allclose(shares.sum(axis=1), 1.0, atol=1e-6)
+    for f in ("crop_plan_candidates_v1.csv", "crop_plan_qaoa_results_v1.csv", "crop_plan_sensitivity_v1.csv"):
+        assert (pd.read_csv(tmp_path / f)["label"] == run_demo.LABEL).all()
+    inst = json.loads((tmp_path / "crop_plan_demo_instance_v1.json").read_text())
+    assert inst["n_qubits"] == 6 and "QART" not in json.dumps(inst)
+
+
+class _FakeJob:
+    def __init__(self, counts):
+        self._counts = counts
+
+    def job_id(self):
+        return "fake-123"
+
+    def result(self):
+        counts = self._counts
+
+        class R:
+            def get_counts(self_inner):
+                return counts
+        return R()
+
+
+class _FakeBackend:
+    name = "Fake-QA"
+    num_qubits = 6
+
+    def __init__(self):
+        self.submitted = None
+
+    def configuration(self):
+        return {"max_shots": 500, "num_qubits": 6}
+
+    def run(self, circuit, **kw):
+        self.submitted = (circuit, kw)
+        return _FakeJob({"001001": 300, "010001": 100, "111111": 100})
+
+
+def test_quantum_art_submission_guards_and_scoring(tmp_path, monkeypatch):
+    res = run_demo.run(SMALL, tmp_path)
+    fake = _FakeBackend()
+    monkeypatch.setattr(qaoa, "quantum_art_backend", lambda name: fake)
+    df = run_demo.run_on_quantum_art(res, "Fake-QA", 1, 400, tmp_path, mixer="xy")
+    circ, kw = fake.submitted
+    assert not circ.parameters and kw["shots"] == 400 and kw["label"].startswith("qwrf-crop-plan")
+    assert df.loc[0, "job_id"] == "fake-123"
+    assert np.isclose(df.loc[0, "share_feasible"], 0.8)          # "111111" is not a valid plan
+    with pytest.raises(ValueError, match="at most 500"):
+        qaoa.sample_quantum_art(res["circuits"][("xy", 1)], fake, 600, "x")
+    unbound = qaoa.ansatz(qaoa.qubo_to_ising(qubo.build_qubo(*_toy(), 1.0, 2, ["a", "b", "c"])[0])[0], 1, "x")
+    with pytest.raises(ValueError, match="bound"):
+        qaoa.sample_quantum_art(unbound, fake, 10, "x")
+
+
+def test_quantum_art_needs_token_from_environment(monkeypatch):
+    monkeypatch.delenv("QART_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="QART_API_KEY"):
+        qaoa.quantum_art_backend("Montage-E")
