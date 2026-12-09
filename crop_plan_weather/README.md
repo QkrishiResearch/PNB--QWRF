@@ -60,6 +60,22 @@ For each scenario, the method finds the **10 past district-years whose kharif we
   - At p = 2 and p = 3, P(optimum) rises (24.6%, 26.4%) but "100% groundnut" becomes the most frequent plan.
 - **The same limits as `crop_plan` apply:** the plan breaks the historical rice cap, and rice needs water the model does not see.
 
+## Results on Quantum Art Montage-E (XY, p = 1, 776 shots)
+
+| | Aer (exact) | Montage-E **ideal** (job 5b1d0d956db2) | Montage-E **hardware, noisy** (job e633fa2acd12) |
+|---|---|---|---|
+| Valid plans | 100% | 100% | **58.6%** |
+| Shots giving the optimum (75% groundnut, 25% rice) | 22.4% | 24.9% | **13.0%** |
+| Optimum among the valid shots | 22.4% | 24.9% | **22.2%** (random valid plan: 0.64%, so 35×) |
+| Approximation ratio, valid shots (random valid plan: 0.685) | 0.93 | 0.929 | **0.922** |
+| Most frequent plan is the optimum | yes | yes | **yes** |
+| Best shot is the optimum | yes | yes | yes |
+
+- **On hardware, the optimum is still the most frequent plan,** and among the valid shots it appears about as often as in the noiseless run (22.2% against 24.9%). Hellinger fidelity of the valid-plan distribution, hardware against ideal: 0.93.
+- **Noise breaks the one-crop-per-block rule in 41% of shots,** mostly in a single block (263 of 321 invalid shots). Invalid shots are easy to detect and are discarded.
+- **Compared with the original `crop_plan` hardware run** (optimum 14.4% of valid shots, not the most frequent plan): the weather term separates the optimum from "100% groundnut", so the hardware picks it out more clearly. This is a property of this objective, not a hardware improvement.
+- **This shows the method and the hardware path work. It is not a speed-up:** a laptop solves this instance exactly in milliseconds.
+
 ## Outputs (`results/`)
 
 | File | Contents |
