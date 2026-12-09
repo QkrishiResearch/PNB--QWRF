@@ -72,7 +72,10 @@ def relative_yields(inc: pd.DataFrame, district_code: int, crops: list[str]) -> 
 
 
 def current_shares(inc: pd.DataFrame, district_code: int, crops: list[str]) -> pd.Series:
-    """Mean area share over the years, renormalised over the selected crops."""
+    """Area share over all years pooled: each crop's total 2015-2019 area / the selected crops' total.
+
+    This is area-weighted (larger years count more), not the mean of the yearly shares.
+    """
     g = inc[(inc["district_code"] == district_code) & inc["crop"].isin(crops)]
     area = g.groupby("crop")["area_1000_ha"].sum()[crops]
     return area / area.sum()

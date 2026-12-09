@@ -101,10 +101,13 @@ def _estimator():
     return AerEstimator(options={"backend_options": {"method": "statevector"}, "run_options": {"shots": None}})
 
 
-def optimise_angles(cost_op: SparsePauliOp, layers: list[int], seed: int = 98, grid: int = 8,
+def optimise_angles(cost_op: SparsePauliOp, layers: list[int], grid: int = 8,
                     maxiter: int = 150, mixer: str = "x", n_blocks: int | None = None,
                     n_crops: int | None = None) -> dict[int, dict]:
-    """Exact-expectation angle optimisation for each depth p (cost_op should be scaled to O(1))."""
+    """Exact-expectation angle optimisation for each depth p (cost_op should be scaled to O(1)).
+
+    Deterministic: a fixed grid for p = 1, then COBYLA from interpolated warm starts.
+    """
     est = _estimator()
     results: dict[int, dict] = {}
     prev = None
@@ -157,9 +160,25 @@ def ideal_probabilities(circ: QuantumCircuit) -> np.ndarray:
     return Statevector(circ).probabilities()
 
 
-def counts_to_states(counts: dict[str, int]) -> tuple[np.ndarray, np.ndarray]:
-    states = np.array([int(k.replace(" ", ""), 2) for k in counts], dtype=np.int64)
-    return states, np.array(list(counts.values()), dtype=np.int64)
+def counts_to_states(counts: dict[str, int], n_bits: int | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """State indices and frequencies from counts keyed by bitstrings ('0101', spaced) or hex ('0x5').
+
+    With n_bits, a binary key of another width, or any state >= 2**n_bits, raises ValueError
+    (for example counts over all device qubits instead of the circuit's).
+    """
+    states = []
+    for k in counts:
+        key = str(k).replace(" ", "")
+        if key.lower().startswith("0x"):
+            v = int(key, 16)
+        else:
+            if n_bits is not None and len(key) != n_bits:
+                raise ValueError(f"Count key {k!r} has {len(key)} bits; the circuit has {n_bits} qubits.")
+            v = int(key, 2)
+        if n_bits is not None and v >= 2 ** n_bits:
+            raise ValueError(f"Count key {k!r} is outside the {n_bits}-qubit state space.")
+        states.append(v)
+    return np.array(states, dtype=np.int64), np.array(list(counts.values()), dtype=np.int64)
 
 
 def sample_aer(circ: QuantumCircuit, shots: int, seed: int) -> dict[str, int]:
@@ -182,14 +201,35 @@ def quantum_art_backend(name: str):
     return QartProvider().get_backend(name)
 
 
+def backend_max_shots(backend) -> int | None:
+    """The backend's stated shot limit, or None if it states none.
+
+    qart-qiskit-provider 2.0.3 exposes `configuration` as a property returning a dict;
+    Qiskit BackendV1 has a `configuration()` method returning an object; some expose `max_shots`.
+    """
+    cfg = getattr(backend, "configuration", None)
+    if callable(cfg):
+        cfg = cfg()
+    value = cfg.get("max_shots") if isinstance(cfg, dict) else getattr(cfg, "max_shots", None)
+    if value is None:
+        value = getattr(backend, "max_shots", None)
+    return int(value) if value is not None else None
+
+
 def sample_quantum_art(circ: QuantumCircuit, backend, shots: int, label: str,
-                       ideal_simulation: bool = False, query_timeout: float | None = None) -> dict:
-    """Submit the bound circuit to a Quantum Art backend and wait for counts."""
+                       ideal_simulation: bool = False, query_timeout: float | None = None,
+                       on_submit=None) -> dict:
+    """Submit the bound circuit to a Quantum Art backend and wait for counts.
+
+    on_submit(job_id, shots) is called as soon as the job is accepted, before waiting,
+    so the submission can be recorded even if the wait is interrupted.
+    """
     if circ.parameters:
         raise ValueError("All QAOA angles must be bound before submission (QASM 2 has no parameters).")
-    max_shots = int(getattr(backend, "configuration", lambda: {})().get("max_shots", shots)) \
-        if callable(getattr(backend, "configuration", None)) else shots
-    if shots > max_shots:
+    max_shots = backend_max_shots(backend)
+    if max_shots is None:
+        print(f"Note: {backend.name} states no shot limit; the server will enforce its own.")
+    elif shots > max_shots:
         raise ValueError(f"{shots} shots requested; backend {backend.name} allows at most {max_shots}.")
     if circ.num_qubits > backend.num_qubits:
         raise ValueError(f"Circuit needs {circ.num_qubits} qubits; backend {backend.name} has {backend.num_qubits}.")
@@ -209,6 +249,8 @@ def sample_quantum_art(circ: QuantumCircuit, backend, shots: int, label: str,
                           query_timeout=query_timeout)
     print(f"Submitted Quantum Art job {job.job_id()} on {backend.name} ({shots} shots); waiting for the result. "
           f"If you stop waiting, fetch it later with --qa-fetch {job.job_id()}.", flush=True)
+    if on_submit is not None:
+        on_submit(job.job_id(), shots)
     result = job.result()
     return {"job_id": job.job_id(), "backend": backend.name, "counts": result.get_counts(),
             "shots": shots, "shots_requested": shots_requested, "ideal_simulation": ideal_simulation}

@@ -106,8 +106,9 @@ class _FakeBackend:
     def __init__(self):
         self.submitted = None
 
-    def configuration(self):
-        return {"max_shots": 500, "num_qubits": 6}
+    @property
+    def configuration(self):  # a property returning a dict, as in qart-qiskit-provider 2.0.3
+        return {"backend_name": "Fake-QA", "max_shots": 500, "num_qubits": 6}
 
     def run(self, circuit, **kw):
         self.submitted = (circuit, kw)
@@ -159,7 +160,7 @@ def test_server_shot_cap_is_respected_and_recorded(tmp_path, monkeypatch):
     df = run_demo.run_on_quantum_art(res, "Fake-QA", 1, 400, tmp_path, mixer="xy")
     assert fake.calls == [400, 276]
     assert df.loc[0, "shots"] == 276 and df.loc[0, "shots_requested"] == 400
-    assert (tmp_path / "quantum_art" / "crop_plan_quantum_art_Fake-QA_xy_p1_v1.csv").exists()
+    assert (tmp_path / "quantum_art" / "crop_plan_quantum_art_Fake-QA_xy_p1_fake-123_v1.csv").exists()
     assert qaoa.server_shot_limit("unrelated error") is None
 
 
@@ -177,6 +178,69 @@ class _FetchBackend(_FakeBackend):
 def test_fetch_scores_an_existing_job_without_resubmitting(tmp_path, monkeypatch):
     res = run_demo.run({**SMALL, "mixers": []}, tmp_path)   # no QAOA tuning needed for scoring
     monkeypatch.setattr(qaoa, "quantum_art_backend", lambda name: _FetchBackend())
-    df = run_demo.fetch_from_quantum_art(res, "Fake-QA", "job-xyz", 1, tmp_path, mixer="xy")
+    df = run_demo.fetch_from_quantum_art(res, "Fake-QA", "job-xyz", tmp_path)
     assert df.loc[0, "job_id"] == "job-xyz" and df.loc[0, "shots"] == 200
     assert np.isclose(df.loc[0, "share_feasible"], 1.0)
+    assert df.loc[0, "settings_source"].startswith("command_line")
+
+
+class _ObjectConfig:
+    max_shots = 300
+
+
+class _V1Backend(_FakeBackend):
+    def configuration(self):  # BackendV1 style: a method returning an object
+        return _ObjectConfig()
+
+
+class _NoLimitBackend(_FakeBackend):
+    configuration = None
+
+
+def test_shot_limit_is_read_from_every_backend_style():
+    assert qaoa.backend_max_shots(_FakeBackend()) == 500
+    assert qaoa.backend_max_shots(_V1Backend()) == 300
+    assert qaoa.backend_max_shots(_NoLimitBackend()) is None
+
+
+def test_runs_never_overwrite_each_other_and_fetch_uses_the_submission_record(tmp_path, monkeypatch):
+    res = run_demo.run(SMALL, tmp_path)
+
+    class _Job2(_FakeJob):
+        def job_id(self):
+            return "fake-456"
+
+    class _Second(_FakeBackend):
+        def run(self, circuit, **kw):
+            return _Job2({"010001": 10})
+
+    monkeypatch.setattr(qaoa, "quantum_art_backend", lambda name: _FakeBackend())
+    run_demo.run_on_quantum_art(res, "Fake-QA", 1, 400, tmp_path, ideal_simulation=True)
+    monkeypatch.setattr(qaoa, "quantum_art_backend", lambda name: _Second())
+    run_demo.run_on_quantum_art(res, "Fake-QA", 1, 400, tmp_path, ideal_simulation=True)
+    qa = tmp_path / "quantum_art"
+    assert (qa / "crop_plan_quantum_art_Fake-QA_xy_p1_ideal_fake-123_v1.csv").exists()
+    assert (qa / "crop_plan_quantum_art_Fake-QA_xy_p1_ideal_fake-456_v1.csv").exists()
+    rec = json.loads((qa / "jobs" / "fake-123.json").read_text())
+    assert rec["ideal_simulation"] is True and rec["mixer"] == "xy" and rec["layers_p"] == 1
+
+    monkeypatch.setattr(qaoa, "quantum_art_backend", lambda name: _FetchBackend())
+    df = run_demo.fetch_from_quantum_art(res, "Fake-QA", "fake-123", tmp_path)   # no flags: from the record
+    assert bool(df.loc[0, "ideal_simulation"]) and df.loc[0, "settings_source"] == "submission_record"
+    with pytest.raises(ValueError, match="different settings"):
+        run_demo.fetch_from_quantum_art(res, "Fake-QA", "fake-123", tmp_path, ideal_simulation=False)
+
+
+def test_bad_count_keys_are_refused_after_the_raw_counts_are_saved(tmp_path):
+    res = run_demo.run({**SMALL, "mixers": []}, tmp_path)
+    wide = {"job_id": "wide-1", "backend": "Fake-QA", "counts": {"0001001": 5}, "shots": 5}
+    with pytest.raises(ValueError, match="bits"):
+        run_demo.score_quantum_art(res, wide, "xy", 1, tmp_path)
+    assert (tmp_path / "quantum_art" / "crop_plan_quantum_art_Fake-QA_xy_p1_wide-1_counts_v1.json").exists()
+    states, _ = qaoa.counts_to_states({"0x9": 3, "00 1001": 1}, n_bits=6)
+    assert states.tolist() == [9, 9]
+
+
+def test_full_run_refuses_a_depth_it_does_not_build():
+    with pytest.raises(SystemExit):
+        run_demo.main(["--quantum-art", "Fake-QA", "--qa-layers", "4"])

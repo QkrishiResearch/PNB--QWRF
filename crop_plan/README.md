@@ -20,7 +20,7 @@ For one district, it asks: how could cropped area be shared across the main crop
 - **Risk:** the covariance of relative yields, estimated with **Ledoit-Wolf shrinkage**.
   - With 5 years the raw sample covariance has rank 4, so it cannot be inverted (condition number about 10¹⁶).
   - After shrinkage (intensity 0.18) the condition number is 21.
-- **Current mix `h`:** mean 2015–2019 area shares, renormalised over the 5 crops.
+- **Current mix `h`:** each crop's total 2015–2019 area divided by the 5 crops' total (area-weighted, so larger years count more).
 - **Season** comes from `crop_calendar/` and is shown for information only. Areas in the data are annual.
 
 ### QUBO (`qubo.py`)
@@ -110,16 +110,21 @@ python -m pytest crop_plan/tests -q               # about 2 seconds (6-qubit ins
 ```bash
 export QART_API_KEY='<token from https://qaas.quantum-art.tech>'   # never commit it; read only from the environment
 python -m crop_plan.run_demo --quantum-art Montage-E --qa-only     # tune only the circuit sent (about 1 minute), then submit XY p = 1
-#   --qa-layers 1|2|3   --qa-mixer xy|x   --qa-shots N   --qa-ideal (Quantum Art's noiseless simulation)
+#   --qa-layers 1|2|3   --qa-mixer xy|x   --qa-shots N (default 776)   --qa-ideal (Quantum Art's noiseless simulation)
 #   without --qa-only the full simulation (about 8 minutes) runs first and rewrites crop_plan/results/
+python -m crop_plan.run_demo --quantum-art Montage-E --qa-fetch <JOB_ID>   # collect a submitted job; no resubmission
 ```
 
 - **What is sent.** The angles are tuned locally on Aer. Only the final circuit, with every angle bound to a number, is sent to Quantum Art, as OpenQASM 2 through `backend.run`, together with a run label.
 - **What is not sent.** No PNB or borrower data leaves the machine: the circuit encodes public district crop-yield statistics.
-- **What is saved.** The run writes `crop_plan/results/quantum_art/crop_plan_quantum_art_<backend>_<mixer>_p<p>_v1.csv` (job id, shots requested and used, share of valid and optimal samples, best-shot gap, most frequent plan) and the raw counts as JSON.
+- **What is saved.**
+  - When the job is accepted: `quantum_art/jobs/<job_id>.json` with its backend, mixer, depth, shots and ideal flag. `--qa-fetch` reads the settings from this record, and refuses flags that contradict it.
+  - When the counts arrive: the raw counts as `crop_plan_quantum_art_<backend>_<mixer>_p<p>[_ideal]_<job_id>_counts_v1.json`, saved before scoring, then the scores as `..._<job_id>_v1.csv` (shots requested and used, share of valid and optimal samples, best-shot gap, most frequent plan, where the settings came from).
+  - The job id in the names means a new run never overwrites an earlier job. The two runs reported above (`dc42c328278f`, `0e7a9e8b7e84`) were saved before this naming, as `crop_plan_quantum_art_Montage-E_xy_p1[_ideal][_counts]_v1.*`.
 - **Shot cap.** For noisy runs Montage-E caps the shot count by circuit size: the XY, p = 1 circuit (374 two-qubit gates) allows at most 776. When the server states a cap, the run resubmits once at that cap and records both numbers.
 - **Guards:**
-  - the shot count is checked against the backend's maximum;
+  - the shot count is checked against the backend's stated maximum (`configuration["max_shots"]` in qart-qiskit-provider; the provider and server check again);
+  - count keys must be 20-bit strings (or hex) inside the circuit's state space;
   - the qubit count is checked against the device;
   - no circuit with unbound parameters is sent.
 - **Hardware noise is expected to lower these numbers.** XY p = 1 uses 374 two-qubit gates. Comparing `--qa-ideal` with the normal run separates noise from the method.
