@@ -29,7 +29,8 @@ Baseline spread (Issue #94):
   rejected: dry districts' rainfall varies proportionally more, so a shared CV
   inflated their z-scores (2018-2019 mean z^2: dry 2.32 vs wet 0.51) where absolute
   pooling kept both near 1 (1.40 vs 0.93). Day counts such as hot days can average
-  ~0, where a CV is unstable.
+  ~0, where a CV is unstable. Per-climate-zone pools (2-6 districts) were also
+  rejected: they underestimate spread (2018-2019 mean z^2 1.79 vs 1.18).
   If the crop pool has fewer than MIN_POOLED_DF degrees of freedom, yield falls back
   to a pool of all crops over the same reference years ("pooled_floor_all_crops");
   only if that is also too thin is the row marked `insufficient_pooled_history`
