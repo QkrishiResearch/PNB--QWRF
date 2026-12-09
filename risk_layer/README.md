@@ -246,14 +246,15 @@ risk_score = 100 x net exposure at risk / balance            (0 to 100)
 - **Priority class.** The bands are absolute, anchored to the training-split stress rate `b`, which is the share of SMA 2 or NPA in 2015–2017 (v7: `b = 0.320`). Low < 0.5b (16.0 points), Medium < b (32.0), High < 1.5b (48.0), Critical ≥ 1.5b. Only training labels are used, and there is no fixed share of Critical accounts. An account without a forecast is `Unscored_missing_forecast`, never scored as zero.
 - **Insurance lowers the class on purpose.** `b` is a before-insurance stress rate, while the score is after the insurance discount. So an actively insured loan with `p = 2b` scores about `0.9b × 100` and is Medium, not Critical.
 - **Priority rank.** Accounts are ordered by net exposure at risk in **rupees**, and 1 is first to act on. A large loan at moderate risk can outrank a small loan at high risk.
+- **Stress view.** `risk_score_high` is the same score with the shortfall measured against the bottom of the M3 production forecast range instead of the point forecast. `stress_view_class` puts it on the same bands. It answers: *if production comes in at the low end of the forecast, which accounts move up?* It can only add risk, so an account's stress-view class is never below its normal class. It reflects how wide the forecast range is, not a named weather event: the C1–C4 scenarios are not used yet.
 - **Per-group `p_g`** for Problem A (#77) is in `risk_summary_by_group_v1.csv`, by district and by district × crop. Each row also has the mean score, the count of accounts in each class, and net exposure at risk.
 
 **Outputs** (`risk_layer/results/`, v7 test accounts 2018–2019):
 
 | File | Content |
 |---|---|
-| `risk_scores_by_account_v1.csv` | `account_ref`, context, balance, insurance status, the three parts, score with low/high range, class, rank |
-| `risk_summary_by_group_v1.csv` | district and district × crop: `p_g`, mean score, class counts, net EaR |
+| `risk_scores_by_account_v1.csv` | `account_ref`, context, balance, insurance status, the three parts, score with low/high range, class, rank, stress-view points added and stress-view class |
+| `risk_summary_by_group_v1.csv` | district and district × crop: `p_g`, mean score, class counts, net EaR, plus stress-view mean score, net EaR and Critical count |
 | `risk_score_evaluation_v1.csv` | R5 against the baselines and comparison models on the same accounts |
 | `risk_score_config_v1.json` | definitions, band cut-offs and the training rate behind them, parameters, input SHA-256, limitations |
 
@@ -261,12 +262,24 @@ risk_score = 100 x net exposure at risk / balance            (0 to 100)
 - Mean score 26.4. Classes: Low 270, Medium 390, High 222, Critical 114.
 - The Critical accounts (11%) hold ₹3.6 crore of the ₹16.2 crore net exposure at risk.
 
+**Stress view** (production at the bottom of the forecast range):
+
+| | Normal | Stress view |
+|---|---|---|
+| Low / Medium / High / Critical | 270 / 390 / 222 / 114 | 155 / 404 / 177 / 260 |
+| Mean score | 26.4 | 33.5 |
+| Net exposure at risk | ₹16.2 crore | ₹20.4 crore |
+
+- 342 accounts (34%) move up at least one class; none move down. The average addition is 7.1 points and the largest is 30.
+- The biggest moves are in dryland districts and crops: Anantapuramu (+19.3 points on average), YSR (+11.0) and Kurnool (+9.3); pearl millet (+19.2), sesamum (+14.7), groundnut (+14.5) and pigeonpea (+13.9). Their forecast ranges have the deepest downside.
+
 **Evaluation against the synthetic 2018–2019 labels** (`y = SMA 2 or NPA`):
 
 | Ranking | ROC AUC | PR AUC | Stressed balance in top 10% | in top 20% |
 |---|---|---|---|---|
 | **R5 risk score** | **0.757** | **0.619** | 22.0% | 39.4% |
 | **R5 priority rank (₹)** | 0.688 | 0.530 | **43.8%** | **66.7%** |
+| R5 stress view | 0.741 | 0.568 | 23.2% | 38.5% |
 | `p` alone (M6) | 0.741 | 0.597 | 21.9% | 36.2% |
 | balance × `p` (₹) | 0.649 | 0.476 | 43.1% | 65.7% |
 | Fixed-weight rule | 0.668 | 0.475 | 15.6% | 30.8% |
@@ -278,6 +291,7 @@ risk_score = 100 x net exposure at risk / balance            (0 to 100)
 How to read this:
 - R5 beats `p` alone, the fixed-weight rule and the shuffled control.
 - The rupee priority rank puts 44% of the balance on stressed loans into the top 10% of accounts.
+- The stress view ranks the synthetic labels a little worse than the normal score (0.741 against 0.757). It is a what-if view for planning, not a better predictor.
 - **Trained gradient boosting ranks the synthetic labels better (AUC 0.860).** Those labels are generated from the same features (signal share about 0.98), so a flexible model mostly recovers the generator's rule. It also gives no additive explanation. R5 was chosen for its transparent parts and its single set of agreed parameters, not for the highest AUC on synthetic data.
 - The calibrated logistic model collapses toward a constant: its sigmoid slope fitted within training is about 0.04 and changes sign across folds. It is reported, not used.
 - The shuffled control scores above 0.5 because the features nearly determine the synthetic labels, so even a random linear direction carries some signal.

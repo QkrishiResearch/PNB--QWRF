@@ -1,6 +1,7 @@
 ranking,kind,n,roc_auc,pr_auc,stressed_balance_in_top_10pct,stressed_balance_in_top_20pct
 R5_risk_score,R5 aggregated score (rate),996,0.7572,0.6185,0.2203,0.3944
 R5_priority_rank_net_ear_inr,R5 priority (rupees),996,0.688,0.5297,0.4382,0.6668
+R5_stress_view_score,R5 stress view (downside bound),996,0.7413,0.5684,0.2322,0.3848
 p_stress_m6_only,baseline,996,0.7407,0.5966,0.2187,0.3624
 credit_ear_balance_x_p,baseline (rupees),996,0.6486,0.4761,0.4309,0.6574
 trained_logistic_calibrated,trained comparison,996,0.5227,0.3432,0.0845,0.2066

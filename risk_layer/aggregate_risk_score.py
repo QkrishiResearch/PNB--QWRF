@@ -18,6 +18,14 @@ not used yet), not a calibrated probability and not an expected loss.
 No new weights are introduced: k and the insurance frictions are R3's documented
 synthetic assumptions.
 
+Stress view:
+  * `risk_score_high` is the same score with the shortfall measured against the M3
+    production scenario-range LOW bound (the downside case) instead of the point
+    forecast. `stress_view_class` is its class on the same bands. It shows how far an
+    account would move if production came in at the bottom of the forecast range. It
+    reflects forecast uncertainty width, not a specific weather event, and it ranks
+    the synthetic labels slightly worse than the point score.
+
 Priority:
   * `priority_class` bands are absolute, anchored to the training-split stress rate b
     (share of SMA 2 / NPA in 2015-2017): Low < 0.5b, Medium < b, High < 1.5b,
@@ -141,6 +149,9 @@ def build_account_scores(ear: pd.DataFrame, cutoffs: dict, k_shortfall: float) -
         out[col] = out[col].round(4)
     # Classify the published (rounded) score, so the class always matches the number shown.
     out["priority_class"] = [priority_class(s, cutoffs) for s in out["risk_score"]]
+    # Stress view: same bands on the downside-bound score.
+    out["stress_view_points_added"] = (out["risk_score_high"] - out["risk_score"]).round(4)
+    out["stress_view_class"] = [priority_class(s, cutoffs) for s in out["risk_score_high"]]
     rank = out["net_ear_point"].rank(method="first", ascending=False, na_option="bottom")
     out["priority_rank"] = rank.astype(int)
     leaked = set(out.columns) & FORBIDDEN_OUTPUT_COLUMNS
@@ -162,6 +173,9 @@ def group_summary(scores: pd.DataFrame) -> pd.DataFrame:
             p_g=("p_stress_m6", "mean"),
             mean_risk_score=("risk_score", "mean"),
             net_ear_point=("net_ear_point", lambda s: s.sum(min_count=len(s))),
+            mean_risk_score_stress_view=("risk_score_high", "mean"),
+            net_ear_stress_view=("net_ear_high", lambda s: s.sum(min_count=len(s))),
+            stress_view_critical_count=("stress_view_class", lambda c: int((c == "Critical").sum())),
         )
         counts = pd.crosstab(
             [scores[c] for c in cols], scores["priority_class"]
@@ -172,9 +186,10 @@ def group_summary(scores: pd.DataFrame) -> pd.DataFrame:
     out = pd.concat(frames, ignore_index=True)
     lead = ["group_level", "district_code", "district_name", "crop"]
     out = out[lead + [c for c in out.columns if c not in lead]]
-    for col in ("p_g", "mean_risk_score"):
+    for col in ("p_g", "mean_risk_score", "mean_risk_score_stress_view"):
         out[col] = out[col].round(6)
-    out["net_ear_point"] = out["net_ear_point"].round(2)
+    for col in ("net_ear_point", "net_ear_stress_view"):
+        out[col] = out[col].round(2)
     return out
 
 
@@ -270,6 +285,7 @@ def evaluate(scores: pd.DataFrame, lab: pd.DataFrame) -> pd.DataFrame:
     rows = [
         ranking_metrics("R5_risk_score", y, bal, df["risk_score"].to_numpy(float), "R5 aggregated score (rate)"),
         ranking_metrics("R5_priority_rank_net_ear_inr", y, bal, df["net_ear_point"].to_numpy(float), "R5 priority (rupees)"),
+        ranking_metrics("R5_stress_view_score", y, bal, df["risk_score_high"].to_numpy(float), "R5 stress view (downside bound)"),
         ranking_metrics("p_stress_m6_only", y, bal, df["p_stress_m6"].to_numpy(float), "baseline"),
         ranking_metrics("credit_ear_balance_x_p", y, bal, df["credit_ear"].to_numpy(float), "baseline (rupees)"),
     ]
@@ -338,6 +354,12 @@ def run(output_dir: Path = RESULTS_DIR, train_path: Path = TRAIN_PATH, test_path
         ),
         "priority_bands": cutoffs,
         "priority_rank_definition": "Order by net_ear_point in rupees, descending (1 = act first).",
+        "stress_view_definition": (
+            "risk_score_high = 100 x min(1, p + k x shortfall_high) x residual, where shortfall_high is measured against "
+            "the M3 production scenario-range LOW bound. stress_view_class applies the same bands. It shows the downside "
+            "if production comes in at the bottom of the forecast range; it reflects forecast-uncertainty width, not a "
+            "named weather event (C1-C4 scenarios are not used yet)."
+        ),
         "unscored_class": UNSCORED_CLASS,
         "dataset": "v7 (synthetic)",
         "input_files": {
@@ -373,6 +395,8 @@ def main() -> int:
     print(f"Accounts scored: {int(s['risk_score'].notna().sum())} / {len(s)}")
     print(f"Mean score: {s['risk_score'].mean():.2f} | bands (points): {res.config['priority_bands']['cutoffs_points']}")
     print("Priority classes:", s["priority_class"].value_counts().reindex([*PRIORITY_CLASSES, UNSCORED_CLASS], fill_value=0).to_dict())
+    print("Stress view classes:", s["stress_view_class"].value_counts().reindex([*PRIORITY_CLASSES, UNSCORED_CLASS], fill_value=0).to_dict())
+    print(f"Net EaR point / stress view (INR): {s['net_ear_point'].sum():,.0f} / {s['net_ear_high'].sum():,.0f}")
     print(res.evaluation.to_string(index=False))
     return 0
 

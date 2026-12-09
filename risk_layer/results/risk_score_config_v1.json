@@ -24,6 +24,7 @@
     }
   },
   "priority_rank_definition": "Order by net_ear_point in rupees, descending (1 = act first).",
+  "stress_view_definition": "risk_score_high = 100 x min(1, p + k x shortfall_high) x residual, where shortfall_high is measured against the M3 production scenario-range LOW bound. stress_view_class applies the same bands. It shows the downside if production comes in at the bottom of the forecast range; it reflects forecast-uncertainty width, not a named weather event (C1-C4 scenarios are not used yet).",
   "unscored_class": "Unscored_missing_forecast",
   "dataset": "v7 (synthetic)",
   "input_files": {

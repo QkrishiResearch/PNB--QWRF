@@ -163,6 +163,29 @@ def test_labelled_test_frame_keys_by_account_and_rejects_bad_input():
         labelled_test_frame(test.assign(**{"account number": ["A1", "A1"]}), {})
 
 
+def test_stress_view_uses_downside_bound_and_same_bands():
+    ear = _ear([0.30, 0.10], [0.0, 0.0], [1.0, 1.0], [1e5, 1e5])
+    ear["shortfall_high_risk"] = [0.80, 0.0]  # production at the bottom of the range for account 0
+    scores = build_account_scores(ear, CUTOFFS, K).sort_values("account_ref").reset_index(drop=True)
+    a, b = scores.iloc[0], scores.iloc[1]
+    assert a["risk_score"] == pytest.approx(30.0)
+    assert a["risk_score_high"] == pytest.approx(54.0)          # 30 + 100 x 0.30 x 0.80
+    assert a["stress_view_points_added"] == pytest.approx(24.0)
+    assert (a["priority_class"], a["stress_view_class"]) == ("Medium", "Critical")
+    assert b["stress_view_points_added"] == 0.0 and b["stress_view_class"] == b["priority_class"]
+
+
+def test_group_summary_has_stress_view_totals():
+    ear = _ear([0.30, 0.10, 0.5, 0.2], [0.0] * 4, [1.0] * 4, [1e5] * 4)
+    ear["shortfall_high_risk"] = [0.8, 0.0, 0.0, 0.0]
+    ear["net_ear_high"] = ear["balance_outstanding"] * np.minimum(1, ear["p_stress_m6"] + K * ear["shortfall_high_risk"])
+    g = group_summary(build_account_scores(ear, CUTOFFS, K))
+    d501 = g[(g["group_level"] == "district") & (g["district_code"] == 501)].iloc[0]  # accounts 0 and 2
+    assert d501["net_ear_stress_view"] == pytest.approx(1e5 * 0.54 + 1e5 * 0.5)
+    assert d501["stress_view_critical_count"] == 2
+    assert d501["Critical_count"] == 1
+
+
 # --- Full pipeline ---------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
@@ -193,6 +216,10 @@ def test_pipeline_scores_every_account_within_range(pipeline):
     assert (s["risk_score_low"] <= s["risk_score"] + 1e-6).all() and (s["risk_score"] <= s["risk_score_high"] + 1e-6).all()
     assert set(s["priority_class"]) <= {*PRIORITY_CLASSES, UNSCORED_CLASS}
     assert sorted(s["priority_rank"]) == list(range(1, len(s) + 1))
+    # Stress view can only add risk, so its class is never below the normal class.
+    order = {c: i for i, c in enumerate(PRIORITY_CLASSES)}
+    assert (s["stress_view_points_added"] >= 0).all()
+    assert (s["stress_view_class"].map(order) >= s["priority_class"].map(order)).all()
 
 
 def test_pipeline_outputs_hold_no_identifiers(pipeline):
@@ -215,7 +242,7 @@ def test_pipeline_bands_use_training_labels_only(pipeline):
 def test_pipeline_reports_every_comparison(pipeline):
     res, _ = pipeline
     names = set(res.evaluation["ranking"])
-    assert {"R5_risk_score", "R5_priority_rank_net_ear_inr", "p_stress_m6_only", "fixed_weight_rule",
+    assert {"R5_risk_score", "R5_priority_rank_net_ear_inr", "R5_stress_view_score", "p_stress_m6_only", "fixed_weight_rule",
             "shuffled_label_control", "trained_logistic_calibrated", "trained_gradient_boosted"} <= names
     assert res.evaluation["roc_auc"].between(0, 1).all()
     assert "balance outstanding" not in res.config["comparison_model_features"]
