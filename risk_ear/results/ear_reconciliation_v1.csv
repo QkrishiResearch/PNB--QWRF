@@ -1,0 +1,10 @@
+check,expected,actual,diff,status
+r1_vs_r3_exposure_inr,614273812.0,614273812.0,0.0,pass
+r1_vs_r4_district_exposure_inr,614273812.0,614273812.0,0.0,pass
+r1_vs_r4_branch_exposure_inr,614273812.0,614273812.0,0.0,pass
+r1_vs_r4_exposure_by_district_mismatches,0.0,0.0,0.0,pass
+r3_vs_r4_district_ear_covered_account_count,996.0,996.0,0.0,pass
+r3_vs_r4_district_account_count,996.0,996.0,0.0,pass
+r3_vs_r4_branch_account_count,996.0,996.0,0.0,pass
+r3_vs_r4_district_net_ear_point_inr,161713729.56,161713729.56,0.0,pass
+r3_vs_r4_branch_net_ear_point_inr,161713729.56,161713729.56,0.0,pass

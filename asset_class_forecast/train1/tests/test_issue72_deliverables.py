@@ -81,6 +81,17 @@ class TestIssue72Deliverables(unittest.TestCase):
         self.assertTrue((vals3 >= 0.0).all())
         self.assertTrue(np.allclose(vals3.sum(axis=1), 1.0, atol=1e-6))
 
+    def test_predictions_carry_unique_non_identifying_link_columns(self):
+        """#74 joins predictions to the portfolio on these columns instead of row order."""
+        link_cols = ["snapshot_year", "branch ID", "sanction amount", "rate of interest", "loan_age_days"]
+        test_df = pd.read_csv(ISSUE_DIR / "v7_dataset" / "results" / "synthetic_training_v7_test.csv")
+        for tag in ("5class", "3class"):
+            preds = pd.read_csv(RESULTS_DIR / f"best_model_test_predictions_{tag}.csv")
+            self.assertTrue(set(link_cols) <= set(preds.columns), tag)
+            self.assertFalse(preds[link_cols].duplicated().any(), tag)
+            pd.testing.assert_frame_equal(preds[link_cols], test_df[link_cols], check_dtype=False)
+            self.assertFalse({"customer ID", "customer name", "borrowers address", "account number"} & set(preds.columns))
+
     def test_models_beat_majority_and_shuffled_baselines(self):
         b5 = pd.read_csv(RESULTS_DIR / "benchmark_5class_v1_vs_v2.csv")
         v2_5 = b5[b5["fe_version"] == "feature_engineering_v2"].set_index("model")

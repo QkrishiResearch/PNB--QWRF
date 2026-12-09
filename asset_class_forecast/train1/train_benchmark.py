@@ -54,6 +54,32 @@ from model_utils import (  # noqa: E402
 
 TREE_CAT_CANDIDATES = {"climate_zone", "circle", "crop"}
 
+# Non-identifying loan attributes written next to each test prediction so downstream
+# consumers (#74 risk_ear) can join predictions to the portfolio by key instead of row
+# order. Together they are unique in the v7 test set. No names, addresses, customer IDs
+# or account numbers are written.
+TEST_DATA_PATH = ISSUE_DIR / "v7_dataset" / "results" / "synthetic_training_v7_test.csv"
+PREDICTION_LINK_COLUMNS = ["snapshot_year", "branch ID", "sanction amount", "rate of interest", "loan_age_days"]
+
+
+def prediction_link_columns(n_rows: int, test_path: Path = TEST_DATA_PATH) -> pd.DataFrame:
+    """Return PREDICTION_LINK_COLUMNS for the test rows, checked against the FE test matrix.
+
+    The FE test matrices keep the raw test-set row order; this is verified here on
+    sanction amount, loan age and snapshot year before the columns are attached.
+    """
+    raw = pd.read_csv(test_path)
+    if len(raw) != n_rows:
+        raise ValueError(f"Test set has {len(raw)} rows but predictions have {n_rows}.")
+    tree_te = pd.read_csv(ISSUE_DIR / "feature_engineering_v1" / "transformed_test_tree.csv")
+    for col in ("sanction amount", "loan_age_days", "snapshot_year"):
+        if not np.array_equal(tree_te[col].to_numpy(), raw[col].to_numpy()):
+            raise ValueError(f"FE test matrix is not in test-set row order (column {col!r}).")
+    link = raw[PREDICTION_LINK_COLUMNS].reset_index(drop=True)
+    if link.duplicated().any():
+        raise ValueError("Prediction link columns are not unique in the test set.")
+    return link
+
 
 def load_fe_bundle(fe_version: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, list[str], list[str]]:
     """Load train/test linear & tree matrices for v1 or v2 without hardcoding feature names."""
@@ -263,6 +289,7 @@ def main() -> None:
         pred_df["y_pred"] = [order[i] for i in best["probs"].argmax(axis=1)]
         if tag == "5class":
             pred_df["p_stress_sma2_npa"] = best["probs"][:, 3] + best["probs"][:, 4]
+        pred_df = pd.concat([pred_df, prediction_link_columns(len(pred_df))], axis=1)
         pred_df.to_csv(RESULTS_DIR / f"best_model_test_predictions_{tag}.csv", index=False)
 
         pi = permutation_importance(
