@@ -69,6 +69,7 @@ def run(out_dir: Path = RESULTS, cfg_path: Path = G.CONFIG, r2: pd.DataFrame | N
     out_dir.mkdir(parents=True, exist_ok=True)
     groups.assign(label=LABEL).to_csv(out_dir / "problem_a_groups_v1.csv", index=False)
     u.to_csv(out_dir / "problem_a_shortfall_by_scenario_v1.csv", index=False)
+    bh.to_csv(out_dir / "problem_a_branch_hours_v1.csv", index=False)
     sweep.assign(instance_size=inst.n, label=LABEL).to_csv(out_dir / "problem_a_penalty_sweep_v1.csv", index=False)
     chk.to_csv(out_dir / "problem_a_validation_checks_v1.csv", index=False)
     cfg_sha = hashlib.sha256(Path(cfg_path).read_bytes()).hexdigest()
@@ -90,7 +91,7 @@ def run(out_dir: Path = RESULTS, cfg_path: Path = G.CONFIG, r2: pd.DataFrame | N
                   "qubo_min_f_inr": round(float(ev_q["f"][0]), 2), "feasible_plans": bf["n_feasible"], "all_plans": 2 ** inst.n},
     }
     (out_dir / "problem_a_qubo_instance_v1.json").write_text(json.dumps(plan, indent=1))
-    return {"groups": groups, "u": u, "sweep": sweep, "checks": chk, "plan": plan, "inst": inst, "acc": acc}
+    return {"groups": groups, "bh": bh, "u": u, "sweep": sweep, "checks": chk, "plan": plan, "inst": inst, "acc": acc}
 
 
 def main(argv=None):

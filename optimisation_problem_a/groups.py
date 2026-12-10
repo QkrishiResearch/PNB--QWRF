@@ -148,6 +148,12 @@ def build_groups(acc: pd.DataFrame, scenarios: pd.DataFrame, cfg: dict) -> tuple
     return groups, pd.DataFrame(u_rows), branch_hours
 
 
+def load_results(results_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Committed group, branch-hours and shortfall tables (aggregates only; no key needed)."""
+    return (pd.read_csv(results_dir / "problem_a_groups_v1.csv"), pd.read_csv(results_dir / "problem_a_branch_hours_v1.csv"),
+            pd.read_csv(results_dir / "problem_a_shortfall_by_scenario_v1.csv"))
+
+
 def select_instance(groups: pd.DataFrame, n: int) -> pd.DataFrame:
     """The n highest-exposure groups (ties broken by group_id), the instance-ladder rule of #78."""
     if not 1 <= n <= len(groups):

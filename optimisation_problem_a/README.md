@@ -122,6 +122,7 @@ The QUBO is converted to an Ising Hamiltonian with `x_i = (1 − z_i)/2`, so bit
 | File | Content |
 |---|---|
 | `problem_a_groups_v1.csv` | 47 groups: keys, circle, accounts, branches, exposure, effort, `p_g`, weighted shortfall, `a_g` |
+| `problem_a_branch_hours_v1.csv` | follow-up hours per group × branch (for the per-branch cap; lets an instance be rebuilt without the pseudonym key) |
 | `problem_a_shortfall_by_scenario_v1.csv` | `P_gs`, `kappa_gs`, `U_gs` per group × 18 scenarios |
 | `problem_a_qubo_instance_v1.json` | the 16-group instance: data, limits, QUBO linear/quadratic terms, Ising `h`/`J`/offset, exact best plan, config SHA-256 and instance hash |
 | `problem_a_penalty_sweep_v1.csv` | the lambda sweep above |

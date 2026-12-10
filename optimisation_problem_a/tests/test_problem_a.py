@@ -138,7 +138,7 @@ def test_pipeline_reproduces_the_committed_results(monkeypatch, tmp_path):
     monkeypatch.setenv("QWRF_PSEUDONYM_KEY", TEST_KEY)
     res = run(tmp_path)
     assert res["checks"]["passed"].all()
-    for name in ["problem_a_groups_v1.csv", "problem_a_shortfall_by_scenario_v1.csv", "problem_a_penalty_sweep_v1.csv",
+    for name in ["problem_a_groups_v1.csv", "problem_a_branch_hours_v1.csv", "problem_a_shortfall_by_scenario_v1.csv", "problem_a_penalty_sweep_v1.csv",
                  "problem_a_validation_checks_v1.csv"]:
         pd.testing.assert_frame_equal(pd.read_csv(tmp_path / name), pd.read_csv(RESULTS / name), check_exact=False, rtol=1e-9)
     assert json.loads((tmp_path / "problem_a_qubo_instance_v1.json").read_text()) == json.loads((RESULTS / "problem_a_qubo_instance_v1.json").read_text())
@@ -146,3 +146,11 @@ def test_pipeline_reproduces_the_committed_results(monkeypatch, tmp_path):
     for f in tmp_path.iterdir():
         text = f.read_text()
         assert "account_ref" not in text and "account number" not in text
+
+
+def test_instance_from_committed_results_equals_the_pipeline_instance(monkeypatch, tmp_path):
+    from optimisation_problem_a.qubo import instance_hash, make_instance
+    cfg = G.load_config()
+    groups, bh, _ = G.load_results(RESULTS)
+    inst = make_instance(G.select_instance(groups, cfg["penalty_sweep"]["instance_size"]), bh, cfg)
+    assert instance_hash(inst) == json.loads((RESULTS / "problem_a_qubo_instance_v1.json").read_text())["instance_hash"]
