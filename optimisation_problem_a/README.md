@@ -117,6 +117,57 @@ The QUBO is converted to an Ising Hamiltonian with `x_i = (1 − z_i)/2`, so bit
 - QUBO terms equal the term-by-term definition;
 - Ising and QUBO energies agree on 2,000 random bitstrings (max difference about 1e-15).
 
+## QAOA on Aer and Quantum Art (`qaoa.py`, `run_qaoa.py`; Issue #78 groundwork)
+
+**What it does:**
+- **Cost operator:** the Ising Hamiltonian above, scaled so its largest coefficient is 1.
+- **Qubit mapping:** qubit i is group i of the instance (the n highest-exposure groups). In Qiskit count strings qubit 0 is the rightmost character, so `int(key, 2)` is the same index as `qubo.bitstrings`. Tested on prepared basis states.
+- **Circuit:** standard QAOA, with a |+>^n start and an X mixer. Capacity is only a soft penalty, so samples can be infeasible.
+- **Angles:** optimised locally with exact expectation values (Aer statevector). For p = 1: an 8 × 8 grid plus 10 seeded random restarts, each refined by COBYLA. Deeper circuits are warm-started by interpolation. Seed 78.
+- **Scoring:**
+  - every sample is decoded and checked against the hard limits; infeasible plans are discarded, not repaired;
+  - feasible plans are re-scored with `f(x)` and per scenario (benefit under each of the 18 scenarios);
+  - results are compared with the brute-force optimum and with a uniformly random pick.
+
+**Aer results** (4,096 shots; random-pick value in brackets):
+
+| groups n | p | two-qubit gates | feasible samples | optimum share | mean feasible f / f* | best sample gap |
+|---|---|---|---|---|---|---|
+| 8 | 1 | 28 | 16.7% (29.7%) | 0.27% (0.391%) | 0.375 (0.327) | 0.0% |
+| 8 | 2 | 56 | 43.8% (29.7%) | 0.95% (0.391%) | 0.424 (0.327) | 0.0% |
+| 8 | 3 | 84 | 58.6% (29.7%) | 1.59% (0.391%) | 0.440 (0.327) | 0.0% |
+| 12 | 1 | 66 | 18.4% (26.7%) | 0.02% (0.024%) | 0.403 (0.376) | 0.0% |
+| 12 | 2 | 132 | 48.9% (26.7%) | 0.12% (0.024%) | 0.463 (0.376) | 0.0% |
+| 12 | 3 | 198 | 65.3% (26.7%) | 0.12% (0.024%) | 0.513 (0.376) | 0.0% |
+| 16 | 1 | 120 | 37.3% (23.5%) | 0.02% (0.002%) | 0.424 (0.366) | 0.0% |
+| 16 | 2 | 240 | 72.2% (23.5%) | 0.00% (0.002%) | 0.499 (0.366) | 0.4% |
+| 16 | 3 | 360 | 78.1% (23.5%) | 0.07% (0.002%) | 0.543 (0.366) | 0.0% |
+
+**How to read the results:**
+- **At p = 1, QAOA is weak on this problem.** With 8 and 12 groups it produces fewer feasible plans than random picks: the benefit term pulls it towards selecting too many groups, beyond capacity. Depth helps: at p = 3 the feasible share is 2–3 times random.
+- **The optimum share rises well above random** (about 35× at n = 16, p = 3), but stays small in absolute terms (0.07%).
+- **With 8 and 12 groups, 4,096 shots cover the state space** (256 and 4,096 states). Finding the optimum somewhere in the samples therefore says little; the shares are the meaningful comparison.
+- **No quantum advantage is claimed.** Brute force solves these instances in under a second.
+
+**Quantum Art:**
+- `--quantum-art Montage-E` uses the same submission rules as `crop_plan` (#98):
+  - the token is read from `QART_API_KEY` only;
+  - the shot limit is read from the backend, with one automatic resubmission at a server-stated cap;
+  - the job ID is printed on submission, and settings, angles and the instance hash are written to `results/quantum_art/jobs/<job_id>.json` before waiting.
+- `--qa-fetch` rescores a finished job. It refuses if the instance has changed since submission.
+- Raw counts are saved before scoring.
+- This goes beyond the issue's "simulator only" scope at the project owner's request. The simulator results above remain the acceptance benchmark.
+
+```bash
+pip install -r optimisation_problem_a/requirements-qaoa.txt      # Python 3.12
+python -m optimisation_problem_a.run_qaoa                          # Aer, n = 16, p = 1, 2, 3
+export QART_API_KEY='<token>'                                      # never commit it
+python -m optimisation_problem_a.run_qaoa --quantum-art Montage-E --layers 1            # hardware
+python -m optimisation_problem_a.run_qaoa --quantum-art Montage-E --layers 1 --qa-ideal # noise-free
+python -m optimisation_problem_a.run_qaoa --quantum-art Montage-E --qa-fetch <JOB_ID>
+python -m pytest optimisation_problem_a -q
+```
+
 ## Outputs (`results/`)
 
 | File | Content |

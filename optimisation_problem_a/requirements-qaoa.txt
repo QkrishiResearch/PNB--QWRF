@@ -1,0 +1,9 @@
+# Problem A QAOA (run_qaoa.py). Python 3.12. Exact versions that produced results/qaoa_simulator.
+# Same pins as crop_plan/requirements.txt (Issue #98); separate from the root requirements.
+qiskit==2.6.3
+qiskit-aer==0.18.4
+qart-qiskit-provider==2.0.3   # Quantum Art QaaS provider; only needed for --quantum-art
+numpy==2.5.5
+pandas==3.1.2
+scipy==1.18.1
+pytest==9.2.0
