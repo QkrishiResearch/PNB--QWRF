@@ -1,0 +1,56 @@
+{
+  "version": "1.0.0",
+  "issue": 77,
+  "provenance": "synthetic_assumption",
+  "description": "Problem A (intervention prioritisation) parameters. Every number below is a synthetic design assumption for the demonstration, not estimated from PNB data, and is covered by a sensitivity sweep where it shapes the QUBO.",
+  "snapshot_year": 2019,
+  "snapshot_note": "One reporting date (31 Oct of the snapshot year). The 2018 and 2019 v7 test snapshots are different accounts, so they are never pooled.",
+  "gap_statuses": ["uninsured", "expired", "pending", "expiring_within_30_days"],
+  "active_policy_statuses": ["expiring_within_30_days"],
+  "stress_probability_source": "C5 scenario-adjusted p_s per account (scenario_engine/scenario_stress_by_account_c5_v1.csv); the baseline and cyclone scenarios equal M6's p",
+  "alpha": {"value": 0.30, "provenance": "synthetic_assumption", "meaning": "share of a group's uninsured shortfall that follow-up closes"},
+  "rho": {
+    "value": 0.72,
+    "provenance": "synthetic_assumption",
+    "meaning": "payout reliability of an active policy before the insurance outcome scenario: (1 - deductible_share) x (1 - basis_risk_factor) from risk_ear/ear_config_v1.json",
+    "derived_from": {"deductible_share": 0.10, "basis_risk_factor": 0.20}
+  },
+  "insurance_outcome_factor": {
+    "provenance": "synthetic_assumption",
+    "meaning": "multiplies rho per C3 insurance scenario; exclusion and delay come from the scenario, so the exclusion and delay frictions of ear_config are not applied a second time",
+    "C3_PAYOUT_AS_COVERED": 1.0,
+    "C3_PAYOUT_DELAYED": 0.90,
+    "C3_CLAIM_EXCLUDED": 0.0,
+    "delayed_from": "1 - payout_delay_penalty (0.10) in risk_ear/ear_config_v1.json"
+  },
+  "hours_per_account": {"value": 2.0, "provenance": "synthetic_assumption", "meaning": "follow-up effort per account (visit, call and paperwork)"},
+  "capacity": {
+    "provenance": "synthetic_assumption",
+    "K_share": 0.35,
+    "K_max_share": 0.40,
+    "share_basis": "shares of the total follow-up effort of the groups in the instance",
+    "branch_cap_hours": 16.0,
+    "branch_cap_meaning": "hard limit on follow-up hours per branch; a group's hours are split over its branches by account count"
+  },
+  "manager_unit": {
+    "value": "circle",
+    "provenance": "synthetic_assumption",
+    "meaning": "workload balance is across the provisional circles (Vijayawada, Visakhapatnam, Tirupati); the portfolio has one zone, so a per-zonal-manager term would duplicate the capacity term",
+    "T_m_rule": "K x (circle's share of the instance's follow-up effort)"
+  },
+  "qubo_weights": {
+    "provenance": "synthetic_assumption",
+    "units": "dimensionless: benefit divided by the largest group benefit; hours divided by K",
+    "beta": 0.10,
+    "gamma": 0.50,
+    "lambda": 4.0,
+    "lambda_choice": "smallest value in the penalty sweep at which the QUBO minimum of the 16-group 2019 instance meets the hard capacity limit (lambda 2 does not)",
+    "overlap_definition": "o_gh = 1 if groups g and h share at least one branch, else 0"
+  },
+  "penalty_sweep": {
+    "lambda": [0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0],
+    "low_energy_pool": 100,
+    "instance_size": 16
+  },
+  "ising_convention": "x_i = (1 - z_i) / 2, so x_i = 1 maps to z_i = -1 (Qiskit: bit 1 is the -1 eigenstate of Z)"
+}
