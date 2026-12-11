@@ -1,0 +1,9 @@
+lambda,qubo_min_bitstring,qubo_min_feasible,qubo_min_effort_hours,qubo_min_f,best_feasible_f,qubo_min_gap_to_best,qubo_min_is_best_feasible,feasible_share_low_energy_pool,pool_size,instance_size,label
+0.0,1110111011011000,False,220.0,9680507.653173948,7924560.953854297,,False,0.0,100,16,"SYNTHETIC: synthetic portfolio and synthetic parameters; decision support only, not a banking action"
+0.25,1110110010011000,False,176.0,9101465.224518396,7924560.953854297,,False,0.0,100,16,"SYNTHETIC: synthetic portfolio and synthetic parameters; decision support only, not a banking action"
+0.5,1010110110011000,False,150.0,8497128.682621198,7924560.953854297,,False,0.01,100,16,"SYNTHETIC: synthetic portfolio and synthetic parameters; decision support only, not a banking action"
+1.0,1010010110011000,False,132.0,8191649.9433312975,7924560.953854297,,False,0.21,100,16,"SYNTHETIC: synthetic portfolio and synthetic parameters; decision support only, not a banking action"
+2.0,1010010110011000,False,132.0,8191649.9433312975,7924560.953854297,,False,0.53,100,16,"SYNTHETIC: synthetic portfolio and synthetic parameters; decision support only, not a banking action"
+4.0,1010000110011000,True,114.0,7659915.085550497,7924560.953854297,0.033395650540751186,False,0.86,100,16,"SYNTHETIC: synthetic portfolio and synthetic parameters; decision support only, not a banking action"
+8.0,1010000110011000,True,114.0,7659915.085550497,7924560.953854297,0.033395650540751186,False,1.0,100,16,"SYNTHETIC: synthetic portfolio and synthetic parameters; decision support only, not a banking action"
+16.0,1010000110011000,True,114.0,7659915.085550497,7924560.953854297,0.033395650540751186,False,1.0,100,16,"SYNTHETIC: synthetic portfolio and synthetic parameters; decision support only, not a banking action"

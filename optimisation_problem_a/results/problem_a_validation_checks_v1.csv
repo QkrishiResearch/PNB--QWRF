@@ -1,0 +1,13 @@
+check,passed,detail
+one snapshot only,True,2019
+scenario weights sum to 1,True,1.0
+group exposure reconciles to gap-account balances,True,160109794 vs 160109794
+group accounts reconcile to gap accounts,True,265
+every group has one circle,True,3
+kappa < 1 everywhere (insurance never removes credit risk),True,0.72
+kappa = 0 for groups without an active policy,True,
+"P_gs within [0, 1]",True,
+QUBO terms equal the term-by-term definition (200 random bitstrings),True,1.021405182655144e-14
+"Ising energy equals QUBO energy (2,000 random bitstrings)",True,2.6645352591003757e-14
+brute force found a feasible plan,True,15398
+QUBO minimum at the configured lambda is feasible,True,114.0
