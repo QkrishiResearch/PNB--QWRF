@@ -81,9 +81,22 @@ Shortfall below normal, Anantapuramu:
 
 **Forcing one scenario (diagnostic only).** `crop_plan_weather_forced_scenario_diagnostic_v1.csv` records the plan the optimiser would pick if all the weight sat on one scenario, with the same λ. It is labelled DIAGNOSTIC ONLY and is not a plan. In Anantapuramu every forced scenario gives the same plan as the weighted optimum (75% groundnut, 25% rice). With 4 area blocks of 25%, the plan is too coarse to react to one scenario here. A forced plan would still be built for weather that is not known at sowing, so it is not offered as an option.
 
+## When only one crop is picked
+
+With two or more crops, the QUBO balances them against each other. With one crop there is nothing to balance, so `single_crop.py` gives it land by a fixed rule on two observed numbers: its **worst year** in the district (relative yield, 1.0 = normal) and its **loss in bad weather** (mean shortfall over the four bad-weather scenarios, from the same analogues).
+
+| Blocks of 25% | Rule |
+|---|---|
+| 4 (all the land) | worst year ≥ 80% of normal **and** bad-weather loss ≤ 10% |
+| 2 | worst year ≥ 60% **and** bad-weather loss ≤ 15% |
+| 1 | worst year ≥ 40% |
+| 0 (don't grow) | otherwise, or fewer than 5 of the 10 analogues observe the crop (nothing is filled) |
+
+Blocks not given are left unallotted for other crops. The thresholds are a stated design choice, not fitted, and still to be agreed with PNB. Anantapuramu: rice, finger millet and sugarcane get 4 blocks; maize 2; groundnut, chickpea, cotton, sunflower and pearl millet 1 (groundnut's worst year was 40% of normal); pigeonpea 0; castor, the sorghums and soyabean 0 (too few analogues). Across all 155 eligible district × crop pairs: 52 get 4 blocks, 37 get 2, 32 get 1 and 34 get none. The FinQrop dashboard's Crop plan page uses the same rule and gives the same result for all 155.
+
 ## Results on Quantum Art Montage-E (XY, p = 1, 776 shots)
 
-| | Aer (exact) | Montage-E **ideal** (job 5b1d0d956db2) | Montage-E **hardware, noisy** (job e633fa2acd12) |
+| | Aer (exact) | Montage-E **ideal** (job 5b1d0d956db2) | Montage-E **emulator with noise model** (job e633fa2acd12) |
 |---|---|---|---|
 | Valid plans | 100% | 100% | **58.6%** |
 | Shots giving the optimum (75% groundnut, 25% rice) | 22.4% | 24.9% | **13.0%** |
@@ -92,10 +105,10 @@ Shortfall below normal, Anantapuramu:
 | Most frequent plan is the optimum | yes | yes | **yes** |
 | Best shot is the optimum | yes | yes | yes |
 
-- **On hardware, the optimum is still the most frequent plan,** and among the valid shots it appears about as often as in the noiseless run (22.2% against 24.9%). Hellinger fidelity of the valid-plan distribution, hardware against ideal: 0.93.
+- **With the noise model, the optimum is still the most frequent plan,** and among the valid shots it appears about as often as in the noiseless run (22.2% against 24.9%). Hellinger fidelity of the valid-plan distribution, noisy against ideal: 0.93.
 - **Noise breaks the one-crop-per-block rule in 41% of shots,** mostly in a single block (263 of 321 invalid shots). Invalid shots are easy to detect and are discarded.
-- **Compared with the original `crop_plan` hardware run** (optimum 14.4% of valid shots, not the most frequent plan): the weather term separates the optimum from "100% groundnut", so the hardware picks it out more clearly. This is a property of this objective, not a hardware improvement.
-- **This shows the method and the hardware path work. It is not a speed-up:** a laptop solves this instance exactly in milliseconds.
+- **Compared with the original `crop_plan` noisy Montage-E run** (optimum 14.4% of valid shots, not the most frequent plan): the weather term separates the optimum from "100% groundnut", so the noisy emulator picks it out more clearly. This is a property of this objective, not an improvement in the machine.
+- **This shows the method and the Quantum Art path work. It is not a speed-up:** a laptop solves this instance exactly in milliseconds.
 
 ## Outputs (`results/`)
 
@@ -109,8 +122,9 @@ Shortfall below normal, Anantapuramu:
 | `crop_plan_weather_instance_v1.json` | Inputs, Σ, M, λ, scenarios used and excluded |
 | `crop_plan_weather_season_performance_v1.csv` | Each plan's relative yield and shortfall in each scenario, the change against the current mix, and the strength of the evidence |
 | `crop_plan_weather_forced_scenario_diagnostic_v1.csv` | DIAGNOSTIC ONLY: the plan if all weight sat on one scenario |
-| `crop_plan_weather_validation_checks_v1.csv` | 18 checks (all pass): adds "optimised over every scenario", one season row per plan × scenario, and season shortfall matching the candidates |
-| `quantum_art/` | Hardware runs: `crop_plan_weather_quantum_art_<backend>_<mixer>_p<p>[_ideal]_<job_id>_v1.csv` and raw counts (saved before scoring); `jobs/<job_id>.json` records each job's settings at submission, and `--qa-fetch` reads them. The two runs above were saved before job ids were added to the names. |
+| `crop_plan_weather_single_crop_v1.csv` | One crop picked on its own, every eligible district × crop: worst year, loss in each bad season, blocks given (0, 1, 2 or 4) and the reason |
+| `crop_plan_weather_validation_checks_v1.csv` | 20 checks (all pass): adds "optimised over every scenario", one season row per plan × scenario, season shortfall matching the candidates, and two single-crop checks |
+| `quantum_art/` | Montage-E emulator runs: `crop_plan_weather_quantum_art_<backend>_<mixer>_p<p>[_ideal]_<job_id>_v1.csv` and raw counts (saved before scoring); `jobs/<job_id>.json` records each job's settings at submission, and `--qa-fetch` reads them. The two runs above were saved before job ids were added to the names. |
 
 ## Run (from the repository root, same environment as `crop_plan/requirements.txt`)
 
@@ -122,7 +136,7 @@ python -m crop_plan_weather.run_demo --weather-weight 2    # stronger weather te
 # Quantum Art (external service; token only from the environment, never committed)
 export QART_API_KEY='<token from https://qaas.quantum-art.tech>'
 python -m crop_plan_weather.run_demo --quantum-art Montage-E --qa-only --qa-ideal       # noiseless
-python -m crop_plan_weather.run_demo --quantum-art Montage-E --qa-only                  # hardware, 776 shots
+python -m crop_plan_weather.run_demo --quantum-art Montage-E --qa-only                  # emulator with noise model, 776 shots
 python -m crop_plan_weather.run_demo --quantum-art Montage-E --qa-fetch <JOB_ID>        # collect a queued job
 ```
 

@@ -11,6 +11,8 @@ Ising Hamiltonian reproduces QUBO energies (64 random states),True
 "plan optimised over every used scenario (all weights > 0, none forced)",True
 season table has one row per plan x scenario,True
 season shortfall matches the candidate plans' scenario downside,True
+"single crop: blocks are 0, 1, 2 or all, and given + unallotted = 1",True
+single crop: no land given where analogues are too few (nothing filled),True
 QAOA xy p=1 probabilities sum to 1,True
 QAOA xy p=1 keeps every state a valid plan,True
 QAOA xy p=2 probabilities sum to 1,True

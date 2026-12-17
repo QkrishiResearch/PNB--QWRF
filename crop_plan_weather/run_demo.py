@@ -32,7 +32,7 @@ import pandas as pd
 
 from crop_plan import inputs, qaoa, qubo
 from crop_plan import run_demo as base
-from crop_plan_weather import scenarios
+from crop_plan_weather import scenarios, single_crop
 
 RESULTS = Path(__file__).resolve().parent / "results"
 LABEL = ("ILLUSTRATIVE: yield risk under design weather scenarios, income not modelled, "
@@ -159,6 +159,15 @@ def run(cfg: dict = DEFAULTS, out_dir: Path = RESULTS) -> dict:
         ("season shortfall matches the candidate plans' scenario downside",
          all(np.allclose(season[season["plan"] == p]["plan_shortfall"], cand_down[p]) for p in named)),
     ]
+    # One crop picked on its own: blocks from a fixed rule (see single_crop.py), every eligible district-crop.
+    single = single_crop.single_crop_table(inc, used, weather, cfg["k"], cfg["min_n"], J, LABEL)
+    checks += [
+        ("single crop: blocks are 0, 1, 2 or all, and given + unallotted = 1",
+         bool(single["blocks_given"].isin([0, round(J / 4), round(J / 2), J]).all()
+              and np.allclose(single["share_given"] + single["share_unallotted"], 1.0))),
+        ("single crop: no land given where analogues are too few (nothing filled)",
+         bool((single.loc[~single["enough_analogues"], "blocks_given"] == 0).all())),
+    ]
     # Diagnostic only: the plan the optimiser would pick if all weight sat on one scenario
     # (same lambda). Shows why the plan is not built for a single guessed season.
     forced = []
@@ -255,12 +264,13 @@ def run(cfg: dict = DEFAULTS, out_dir: Path = RESULTS) -> dict:
     pd.DataFrame(sens).round(6).to_csv(out / "crop_plan_weather_sensitivity_v1.csv", index=False)
     season.assign(label=LABEL).round(6).to_csv(out / "crop_plan_weather_season_performance_v1.csv", index=False)
     pd.DataFrame(forced).round(6).to_csv(out / "crop_plan_weather_forced_scenario_diagnostic_v1.csv", index=False)
+    single.round(6).to_csv(out / "crop_plan_weather_single_crop_v1.csv", index=False)
     checks_df = pd.DataFrame(checks, columns=["check", "passed"])
     checks_df.to_csv(out / "crop_plan_weather_validation_checks_v1.csv", index=False)
     if not checks_df["passed"].all():
         raise RuntimeError(f"Validation failed:\n{checks_df[~checks_df['passed']]}")
     return {"instance": instance, "qaoa": pd.DataFrame(qaoa_rows), "candidates": pd.DataFrame(candidates),
-            "sensitivity": pd.DataFrame(sens), "season": season, "forced": pd.DataFrame(forced),
+            "sensitivity": pd.DataFrame(sens), "season": season, "single_crop": single, "forced": pd.DataFrame(forced),
             "checks": checks_df, "circuits": bound, "energies": E,
             "opt_states": opt_states, "feasible": feas, "n_blocks": J, "crops": crops,
             "exact_counts": exact_counts, "historical_counts": hist_counts, "impacts": imp}
@@ -293,7 +303,7 @@ def run_on_quantum_art(res, backend_name, layers, shots, out_dir, ideal=False, m
 
 def fetch_from_quantum_art(res, backend_name, job_id, out_dir, layers=None, ideal=None, mixer=None) -> pd.DataFrame:
     """Score a submitted job without resubmitting; settings from its submission record when there is one
-    (contradicting arguments are refused), otherwise from the arguments (default xy, p = 1, hardware)."""
+    (contradicting arguments are refused), otherwise from the arguments (default xy, p = 1, noise model)."""
     rec = base.read_submission(out_dir, job_id)
     given = {"mixer": mixer, "layers_p": layers, "ideal_simulation": ideal}
     if rec is not None:
@@ -354,6 +364,9 @@ def main(argv=None) -> int:
     print(res["sensitivity"].drop(columns=["label"]).to_string(index=False))
     print(res["season"].pivot(index="scenario_id", columns="plan", values="plan_shortfall").round(3).to_string())
     print(res["forced"].drop(columns=["label"]).to_string(index=False))
+    sc = res["single_crop"]
+    print(sc[sc["district_code"] == inst["district_code"]][["crop", "worst_year_relative_yield", "mean_bad_season_loss",
+                                                           "blocks_given", "reason"]].round(3).to_string(index=False))
     print(res["checks"].to_string(index=False))
     if a.quantum_art:
         print(run_on_quantum_art(res, a.quantum_art, layers, a.qa_shots, a.outdir, ideal, mixer).to_string(index=False))

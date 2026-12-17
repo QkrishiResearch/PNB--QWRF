@@ -10,7 +10,7 @@ pytest.importorskip("qiskit_aer")
 
 from crop_plan import qaoa  # noqa: E402
 from crop_plan import run_demo as base  # noqa: E402
-from crop_plan_weather import run_demo, scenarios  # noqa: E402
+from crop_plan_weather import run_demo, scenarios, single_crop  # noqa: E402
 
 SMALL = {**run_demo.DEFAULTS, "n_crops": 3, "n_blocks": 2, "layers": [1], "grid": 3, "maxiter": 30,
          "shots": 200, "weather_weight_sweep": [0.0, 1.0], "k_sweep": [10]}
@@ -82,6 +82,16 @@ def test_season_performance_needs_the_current_mix():
         scenarios.season_performance({"alt": np.ones(5) / 5}, CROPS, imp)
 
 
+def test_single_crop_rule_gives_all_part_or_no_land():
+    assert single_crop.blocks_for(0.80, 0.10) == 4
+    assert single_crop.blocks_for(0.79, 0.05) == 2
+    assert single_crop.blocks_for(0.90, 0.12) == 2
+    assert single_crop.blocks_for(0.60, 0.16) == 1
+    assert single_crop.blocks_for(0.40, 0.50) == 1
+    assert single_crop.blocks_for(0.39, 0.00) == 0
+    assert single_crop.blocks_for(0.95, None) == 0      # too few analogues: nothing filled
+
+
 def test_weather_weight_zero_reproduces_crop_plan(tmp_path):
     w0 = run_demo.run({**run_demo.DEFAULTS, "weather_weight": 0.0, "mixers": [], "k_sweep": [10]}, tmp_path / "w")
     ref = base.run({**base.DEFAULTS, "mixers": []}, tmp_path / "b")
@@ -97,7 +107,7 @@ def test_small_pipeline_end_to_end(tmp_path):
     assert q.loc["xy", "prob_optimal"] > q.loc["xy", "random_guess_prob_optimal"]
     for f in ("crop_plan_weather_candidates_v1.csv", "crop_plan_weather_qaoa_results_v1.csv",
               "crop_plan_weather_sensitivity_v1.csv", "crop_plan_weather_scenario_yields_v1.csv",
-              "crop_plan_weather_season_performance_v1.csv"):
+              "crop_plan_weather_season_performance_v1.csv", "crop_plan_weather_single_crop_v1.csv"):
         assert (pd.read_csv(tmp_path / f)["label"] == run_demo.LABEL).all()
     forced = pd.read_csv(tmp_path / "crop_plan_weather_forced_scenario_diagnostic_v1.csv")
     assert forced["label"].str.startswith("DIAGNOSTIC ONLY").all()
