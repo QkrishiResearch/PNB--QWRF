@@ -117,3 +117,38 @@ def downside_matrix(D: np.ndarray, w: np.ndarray) -> np.ndarray:
 def plan_scenario_downside(x: np.ndarray, D: np.ndarray) -> np.ndarray:
     """Plan downside per scenario: share-weighted crop shortfall below normal (gains ignored)."""
     return D @ np.asarray(x, dtype=float)
+
+
+def season_performance(plans: dict[str, np.ndarray], crops: list[str], imp: dict) -> pd.DataFrame:
+    """How each plan does in each weather scenario: one row per plan x scenario.
+
+    This evaluates plans; it does not choose them. The plan is chosen over all scenarios
+    together (weighted), because the weather is not known when crops are sown.
+
+    plan_relative_yield = sum_c x_c * r[s, c]   (gains and losses, 1.0 = normal)
+    plan_shortfall      = sum_c x_c * d[s, c]   (losses only, as in the objective)
+    The current mix must be among `plans` under the key "current_mix".
+    """
+    t = imp["table"]
+    ids = imp["scenario_ids"]
+    R = t.pivot(index="scenario_id", columns="crop", values="relative_yield").loc[ids, crops].to_numpy()
+    D = imp["downside"]
+    a = imp["analogues"]
+    years = a.groupby("scenario_id")["year"].nunique()
+    se = t.groupby("scenario_id")["std_error"].max()
+    dist = t.groupby("scenario_id")["mean_analogue_distance_z"].first()
+    w = dict(zip(ids, imp["weights"]))
+    cur = plan_scenario_downside(plans["current_mix"], D)
+    rows = []
+    for name, x in plans.items():
+        x = np.asarray(x, dtype=float)
+        ry, sf = R @ x, plan_scenario_downside(x, D)
+        for i, s in enumerate(ids):
+            rows.append({"plan": name, "scenario_id": s, "weight_used": float(w[s]),
+                         "plan_relative_yield": float(ry[i]), "plan_shortfall": float(sf[i]),
+                         "current_mix_shortfall": float(cur[i]),
+                         "shortfall_change_vs_current": float(sf[i] - cur[i]),
+                         "mean_analogue_distance_z": float(dist[s]),
+                         "distinct_analogue_years": int(years[s]),
+                         "max_crop_std_error": float(se[s])})
+    return pd.DataFrame(rows)

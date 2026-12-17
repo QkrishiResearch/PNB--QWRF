@@ -147,6 +147,34 @@ def run(cfg: dict = DEFAULTS, out_dir: Path = RESULTS) -> dict:
     candidates = [_plan_row("current_mix", h * J, *row_args),
                   _plan_row("historical_only_optimum (crop_plan)", hist_counts, *row_args),
                   _plan_row("weather_aware_optimum", exact_counts, *row_args)]
+    # How each plan does in each season (evaluation only; the plan is chosen over all scenarios).
+    named = {"current_mix": h, "historical_only_optimum (crop_plan)": hist_counts / J,
+             "weather_aware_optimum": exact_counts / J}
+    season = scenarios.season_performance(named, crops, imp)
+    cand_down = {r["plan"]: [r[f"downside__{s}"] for s in ids] for r in candidates}
+    checks += [
+        ("plan optimised over every used scenario (all weights > 0, none forced)", bool((w > 0).all())),
+        ("season table has one row per plan x scenario",
+         len(season) == len(named) * len(ids) and not season.duplicated(["plan", "scenario_id"]).any()),
+        ("season shortfall matches the candidate plans' scenario downside",
+         all(np.allclose(season[season["plan"] == p]["plan_shortfall"], cand_down[p]) for p in named)),
+    ]
+    # Diagnostic only: the plan the optimiser would pick if all weight sat on one scenario
+    # (same lambda). Shows why the plan is not built for a single guessed season.
+    forced = []
+    for i, s in enumerate(ids):
+        Ms = np.outer(D[i], D[i])
+        c, _ = _best(plans, sigma + lam * Ms, h, mu, J)
+        x = c / J
+        down = scenarios.plan_scenario_downside(x, D)
+        forced.append({"forced_scenario": s, "label": "DIAGNOSTIC ONLY: not a plan; " + LABEL,
+                       **{f"share__{cr}": float(v) for cr, v in zip(crops, x)},
+                       "same_as_weather_aware_optimum": bool(np.array_equal(c, exact_counts)),
+                       "shortfall_in_forced_scenario": float(down[i]),
+                       "worst_scenario_shortfall": float(down.max()),
+                       "worst_scenario": ids[int(np.argmax(down))],
+                       "within_caps": bool((x <= caps + 1e-12).all())})
+
     qaoa_rows, bound = [], {}
     feas_idx = np.flatnonzero(feas)
     plan_key = np.array([tuple(qubo.shares(int(st), J, K) * J) for st in feas_idx], dtype=float)
@@ -225,12 +253,15 @@ def run(cfg: dict = DEFAULTS, out_dir: Path = RESULTS) -> dict:
     pd.DataFrame(qaoa_rows).round(6).to_csv(out / "crop_plan_weather_qaoa_results_v1.csv", index=False)
     pd.DataFrame(candidates).round(6).to_csv(out / "crop_plan_weather_candidates_v1.csv", index=False)
     pd.DataFrame(sens).round(6).to_csv(out / "crop_plan_weather_sensitivity_v1.csv", index=False)
+    season.assign(label=LABEL).round(6).to_csv(out / "crop_plan_weather_season_performance_v1.csv", index=False)
+    pd.DataFrame(forced).round(6).to_csv(out / "crop_plan_weather_forced_scenario_diagnostic_v1.csv", index=False)
     checks_df = pd.DataFrame(checks, columns=["check", "passed"])
     checks_df.to_csv(out / "crop_plan_weather_validation_checks_v1.csv", index=False)
     if not checks_df["passed"].all():
         raise RuntimeError(f"Validation failed:\n{checks_df[~checks_df['passed']]}")
     return {"instance": instance, "qaoa": pd.DataFrame(qaoa_rows), "candidates": pd.DataFrame(candidates),
-            "sensitivity": pd.DataFrame(sens), "checks": checks_df, "circuits": bound, "energies": E,
+            "sensitivity": pd.DataFrame(sens), "season": season, "forced": pd.DataFrame(forced),
+            "checks": checks_df, "circuits": bound, "energies": E,
             "opt_states": opt_states, "feasible": feas, "n_blocks": J, "crops": crops,
             "exact_counts": exact_counts, "historical_counts": hist_counts, "impacts": imp}
 
@@ -321,6 +352,8 @@ def main(argv=None) -> int:
     print(res["candidates"].drop(columns=["label"]).to_string(index=False))
     print(res["qaoa"].drop(columns=["label", "gammas", "betas"]).to_string(index=False))
     print(res["sensitivity"].drop(columns=["label"]).to_string(index=False))
+    print(res["season"].pivot(index="scenario_id", columns="plan", values="plan_shortfall").round(3).to_string())
+    print(res["forced"].drop(columns=["label"]).to_string(index=False))
     print(res["checks"].to_string(index=False))
     if a.quantum_art:
         print(run_on_quantum_art(res, a.quantum_art, layers, a.qa_shots, a.outdir, ideal, mixer).to_string(index=False))

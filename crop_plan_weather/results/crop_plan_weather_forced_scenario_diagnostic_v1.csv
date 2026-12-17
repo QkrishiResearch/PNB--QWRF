@@ -1,0 +1,6 @@
+forced_scenario,label,share__groundnut,share__chickpea,share__pigeonpea,share__cotton,share__rice,same_as_weather_aware_optimum,shortfall_in_forced_scenario,worst_scenario_shortfall,worst_scenario,within_caps
+C2_BASELINE,"DIAGNOSTIC ONLY: not a plan; ILLUSTRATIVE: yield risk under design weather scenarios, income not modelled, not advice; reviewer-only",0.75,0.0,0.0,0.0,0.25,True,0.060704,0.134066,C2_DRY_KHARIF,False
+C2_DRY_KHARIF,"DIAGNOSTIC ONLY: not a plan; ILLUSTRATIVE: yield risk under design weather scenarios, income not modelled, not advice; reviewer-only",0.75,0.0,0.0,0.0,0.25,True,0.134066,0.134066,C2_DRY_KHARIF,False
+C2_HEAVY_RAIN_FLOOD,"DIAGNOSTIC ONLY: not a plan; ILLUSTRATIVE: yield risk under design weather scenarios, income not modelled, not advice; reviewer-only",0.75,0.0,0.0,0.0,0.25,True,0.003046,0.134066,C2_DRY_KHARIF,False
+C2_HEAT_STRESS,"DIAGNOSTIC ONLY: not a plan; ILLUSTRATIVE: yield risk under design weather scenarios, income not modelled, not advice; reviewer-only",0.75,0.0,0.0,0.0,0.25,True,0.008414,0.134066,C2_DRY_KHARIF,False
+C2_COMPOUND_DRY_HEAT,"DIAGNOSTIC ONLY: not a plan; ILLUSTRATIVE: yield risk under design weather scenarios, income not modelled, not advice; reviewer-only",0.75,0.0,0.0,0.0,0.25,True,0.012343,0.134066,C2_DRY_KHARIF,False

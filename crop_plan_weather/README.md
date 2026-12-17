@@ -60,6 +60,27 @@ For each scenario, the method finds the **10 past district-years whose kharif we
   - At p = 2 and p = 3, P(optimum) rises (24.6%, 26.4%) but "100% groundnut" becomes the most frequent plan.
 - **The same limits as `crop_plan` apply:** the plan breaks the historical rice cap, and rice needs water the model does not see.
 
+## How the plan does in each season (evaluation, not selection)
+
+The plan is chosen **across all five scenarios together**, with their design weights. Crops are sown before the monsoon, so nobody knows which season is coming, and the design note (`final docs/PROBLEM_B_CROP_PLAN_DESIGN_NOTE.md`, Section 4) weights the plan across scenarios rather than building it for one. Each scenario is then used to **check** the plan, not to choose it.
+
+`crop_plan_weather_season_performance_v1.csv` gives one row per plan and scenario. Each row has the plan's relative yield (gains and losses, 1.0 = normal), its shortfall below normal, the change against the current mix, and how strong the evidence is (mean analogue distance, number of distinct past years, largest standard error).
+
+Shortfall below normal, Anantapuramu:
+
+| Season | Current mix | Weather-aware optimum | Change | Distinct past years behind it |
+|---|---|---|---|---|
+| Normal (baseline) | 7.7% | 6.1% | −1.6 pts | 3 |
+| **Dry kharif** | **18.2%** | **13.4%** | **−4.8 pts** | 2 |
+| Heavy rain / flood | 0.2% | 0.3% | +0.1 pts | 4 |
+| Heat stress | 0.5% | 0.8% | +0.3 pts | 3 |
+| Compound dry + heat | 0.8% | 1.2% | +0.4 pts | 2 (no close analogue) |
+
+- The plan's main gain is in a dry kharif. It gives up a fraction of a point in the other scenarios, because it holds less groundnut and chickpea, which do well in wet years.
+- The baseline shortfall is analogue noise (see above), not an effect of normal weather.
+
+**Forcing one scenario (diagnostic only).** `crop_plan_weather_forced_scenario_diagnostic_v1.csv` records the plan the optimiser would pick if all the weight sat on one scenario, with the same λ. It is labelled DIAGNOSTIC ONLY and is not a plan. In Anantapuramu every forced scenario gives the same plan as the weighted optimum (75% groundnut, 25% rice). With 4 area blocks of 25%, the plan is too coarse to react to one scenario here. A forced plan would still be built for weather that is not known at sowing, so it is not offered as an option.
+
 ## Results on Quantum Art Montage-E (XY, p = 1, 776 shots)
 
 | | Aer (exact) | Montage-E **ideal** (job 5b1d0d956db2) | Montage-E **hardware, noisy** (job e633fa2acd12) |
@@ -86,7 +107,9 @@ For each scenario, the method finds the **10 past district-years whose kharif we
 | `crop_plan_weather_qaoa_results_v1.csv` | QAOA quality per depth |
 | `crop_plan_weather_sensitivity_v1.csv` | Optimum across `weather_weight` and the number of analogues |
 | `crop_plan_weather_instance_v1.json` | Inputs, Σ, M, λ, scenarios used and excluded |
-| `crop_plan_weather_validation_checks_v1.csv` | 15 checks (all pass) |
+| `crop_plan_weather_season_performance_v1.csv` | Each plan's relative yield and shortfall in each scenario, the change against the current mix, and the strength of the evidence |
+| `crop_plan_weather_forced_scenario_diagnostic_v1.csv` | DIAGNOSTIC ONLY: the plan if all weight sat on one scenario |
+| `crop_plan_weather_validation_checks_v1.csv` | 18 checks (all pass): adds "optimised over every scenario", one season row per plan × scenario, and season shortfall matching the candidates |
 | `quantum_art/` | Hardware runs: `crop_plan_weather_quantum_art_<backend>_<mixer>_p<p>[_ideal]_<job_id>_v1.csv` and raw counts (saved before scoring); `jobs/<job_id>.json` records each job's settings at submission, and `--qa-fetch` reads them. The two runs above were saved before job ids were added to the names. |
 
 ## Run (from the repository root, same environment as `crop_plan/requirements.txt`)

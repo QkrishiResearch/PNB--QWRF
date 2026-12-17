@@ -60,6 +60,28 @@ def test_analogue_impacts_are_observed_means_and_downside_one_sided():
     assert np.isclose(manual, cell)
 
 
+def test_season_performance_evaluates_each_plan_in_each_scenario():
+    imp = scenarios.analogue_impacts(CROPS, k=10)
+    cur = np.array([0.7, 0.1, 0.1, 0.05, 0.05])
+    alt = np.array([0.75, 0, 0, 0, 0.25])
+    s = scenarios.season_performance({"current_mix": cur, "alt": alt}, CROPS, imp)
+    assert len(s) == 2 * len(imp["scenario_ids"])
+    t = imp["table"]
+    dry = t[t["scenario_id"] == "C2_DRY_KHARIF"].set_index("crop").loc[CROPS]
+    row = s[(s["plan"] == "alt") & (s["scenario_id"] == "C2_DRY_KHARIF")].iloc[0]
+    assert np.isclose(row["plan_relative_yield"], alt @ dry["relative_yield"].to_numpy())
+    assert np.isclose(row["plan_shortfall"], alt @ dry["downside"].to_numpy())
+    assert np.isclose(row["shortfall_change_vs_current"], row["plan_shortfall"] - cur @ dry["downside"].to_numpy())
+    assert np.allclose(s[s["plan"] == "current_mix"]["shortfall_change_vs_current"], 0)
+    assert (s["distinct_analogue_years"] >= 1).all()
+
+
+def test_season_performance_needs_the_current_mix():
+    imp = scenarios.analogue_impacts(CROPS, k=10)
+    with pytest.raises(KeyError):
+        scenarios.season_performance({"alt": np.ones(5) / 5}, CROPS, imp)
+
+
 def test_weather_weight_zero_reproduces_crop_plan(tmp_path):
     w0 = run_demo.run({**run_demo.DEFAULTS, "weather_weight": 0.0, "mixers": [], "k_sweep": [10]}, tmp_path / "w")
     ref = base.run({**base.DEFAULTS, "mixers": []}, tmp_path / "b")
@@ -74,8 +96,12 @@ def test_small_pipeline_end_to_end(tmp_path):
     assert q.loc["xy", "prob_feasible"] > 0.999
     assert q.loc["xy", "prob_optimal"] > q.loc["xy", "random_guess_prob_optimal"]
     for f in ("crop_plan_weather_candidates_v1.csv", "crop_plan_weather_qaoa_results_v1.csv",
-              "crop_plan_weather_sensitivity_v1.csv", "crop_plan_weather_scenario_yields_v1.csv"):
+              "crop_plan_weather_sensitivity_v1.csv", "crop_plan_weather_scenario_yields_v1.csv",
+              "crop_plan_weather_season_performance_v1.csv"):
         assert (pd.read_csv(tmp_path / f)["label"] == run_demo.LABEL).all()
+    forced = pd.read_csv(tmp_path / "crop_plan_weather_forced_scenario_diagnostic_v1.csv")
+    assert forced["label"].str.startswith("DIAGNOSTIC ONLY").all()
+    assert sorted(forced["forced_scenario"]) == sorted(res["impacts"]["scenario_ids"])
     inst = json.loads((tmp_path / "crop_plan_weather_instance_v1.json").read_text())
     assert inst["n_qubits"] == 6 and "QART" not in json.dumps(inst)
 
